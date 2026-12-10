@@ -21,8 +21,12 @@ import {
   WAR_DIFFICULTIES,
   getBlessingDefinition,
   getBlessingEquippableSkillIds,
+  getBlessingSkillIds,
   getLandscapeDefinition,
+  getNextResonanceThreshold,
   getRegionDefinition,
+  getResonanceTier,
+  getResonanceTiers,
   getSkillSlotCost,
   getWarDifficulty,
   isRegionAdjacentToLiberated,
@@ -32,6 +36,9 @@ import {
   applyRunResult,
   expandSkillSlots,
   getGrantedSkillIds,
+  getPendingDeepCount,
+  getResonanceGains,
+  grantBlessing,
   isBlessingGranted,
   loadProgress,
   purchaseExclusiveUnlock,
@@ -928,6 +935,25 @@ function getLoadout() {
   return progress.world.loadout;
 }
 
+function getResonanceText(blessingId) {
+  const resonanceTime = progress.world.blessings[blessingId]?.resonanceTime || 0;
+  const tier = getResonanceTier(blessingId, resonanceTime);
+  const nextThreshold = getNextResonanceThreshold(blessingId, resonanceTime);
+  const nextText = nextThreshold ? `下一档 ${formatDuration(nextThreshold)}` : "已满";
+  const pending = getPendingDeepCount(progress, blessingId);
+  const pendingText = pending > 0 ? ` · 待深赐 ${pending}（携带名下技能出战后发放）` : "";
+  return `共鸣 Lv.${tier}/${getResonanceTiers(blessingId).length} · 出战 ${formatDuration(resonanceTime)} · ${nextText}${pendingText}`;
+}
+
+function getResonanceGainLines(gains) {
+  const lines = gains.tierUps.map(({ blessingId, tier }) => `${getBlessingDefinition(blessingId)?.name || blessingId} 共鸣升至 Lv.${tier}`);
+  const exclusiveNames = gains.exclusiveIds.map((exclusiveId) => getExclusiveDefinition(exclusiveId)?.name || exclusiveId);
+  if (exclusiveNames.length > 0) {
+    lines.push(`深赐专属：${exclusiveNames.join("、")}`);
+  }
+  return lines;
+}
+
 // 本局实际可用的技能：固有技能 + 已装备技能。
 function getEquippedSkillIds() {
   return [...INNATE_SKILL_IDS, ...getLoadout().skillIds];
@@ -951,7 +977,8 @@ function getRewardMeta(region) {
   if (region.reward.type === "blessing" || region.reward.type === "character") {
     const blessing = getBlessingDefinition(region.reward.targetId);
     const skillName = getSkillDefinition(blessing?.skillId)?.name;
-    return `获得赐福：${blessing?.name || region.reward.targetId}${skillName ? `（${skillName}）` : ""}`;
+    const prepurchased = !isLiberated(region.id) && isBlessingGranted(progress.world, region.reward.targetId);
+    return `${prepurchased ? "赐福（已在研究所兑换）" : "获得赐福"}：${blessing?.name || region.reward.targetId}${skillName ? `（${skillName}）` : ""}`;
   }
 
   const landscape = getLandscapeDefinition(region.reward.targetId);
@@ -1718,8 +1745,6 @@ function renderSkillSlotShop() {
 
 function renderLab() {
   const grantedBlessings = getGrantedBlessings();
-  // 专属研究以「已获赐福的技能」为门槛，而不是是否装配。
-  const unlockedSkillIds = new Set(getGrantedSkillIds(progress.world));
 
   elements.talentList.innerHTML = TALENT_LIBRARY.map((talent) => {
     const currentLevel = progress.talents[talent.id] || 0;
@@ -1782,6 +1807,7 @@ function renderLab() {
             <strong>${blessing.name}</strong>
             <p class="card-note">${blessing.description}</p>
             <p class="card-note">赐福技能：${skill?.name || "未知技能"}</p>
+            <p class="card-note">${getResonanceText(blessing.id)}</p>
             ${signatureLine}
           </div>
           <footer>
@@ -1790,33 +1816,86 @@ function renderLab() {
         </article>
       `;
     })
-    .join("");
-
-  const exclusiveEntries = SKILL_LIBRARY.flatMap((skill) =>
-    (skill.exclusiveUpgrades || []).map((exclusive) => ({ skill, exclusive })),
-  ).filter(({ skill }) => unlockedSkillIds.has(skill.id));
-
-  elements.exclusiveUnlockShop.innerHTML = exclusiveEntries
-    .map(({ skill, exclusive }) => {
-      const unlocked = progress.unlocks.exclusives[exclusive.id];
-      const prerequisiteUnlocked = !exclusive.metaPrerequisite || progress.unlocks.exclusives[exclusive.metaPrerequisite];
-      const affordable = progress.meta.totalCoins >= (exclusive.unlockCost || 0);
-      const lockedReason = !prerequisiteUnlocked
-        ? `需先完成 ${getExclusiveDefinition(exclusive.metaPrerequisite)?.name}`
-        : `价格 ${exclusive.unlockCost || 0}`;
-
+    .join("") + BLESSING_LIBRARY.filter((blessing) => !isBlessingGranted(progress.world, blessing.id))
+    .map((blessing) => {
+      const skill = getSkillDefinition(blessing.skillId);
+      const region = getRegionDefinition(blessing.sourceRegionId);
+      const affordable = progress.meta.totalCoins >= blessing.unlockCost;
       return `
-        <article class="shop-card ${unlocked ? "is-unlocked" : ""}">
+        <article class="shop-card">
           <div>
-            <strong>${skill.name} · ${exclusive.name}</strong>
-            <p class="card-note">${exclusive.description}</p>
+            <strong>${blessing.name}</strong>
+            <p class="card-note">${blessing.description}</p>
+            <p class="card-note">赐福技能：${skill?.name || "未知技能"}</p>
+            <p class="card-note">来源：解放 ${region ? getRegionTileLabel(region) : blessing.sourceRegionId}，或在此兑换</p>
           </div>
           <footer>
-            <span>${unlocked ? "已完成" : lockedReason}</span>
-            <button class="talent-button" data-exclusive-purchase="${exclusive.id}" ${unlocked || !prerequisiteUnlocked || !affordable ? "disabled" : ""}>
-              ${unlocked ? "已研究" : `研究 ${exclusive.unlockCost || 0}`}
+            <span>需要 ${blessing.unlockCost} 植物能量</span>
+            <button class="talent-button" data-blessing-purchase="${blessing.id}" ${affordable ? "" : "disabled"}>
+              兑换 ${blessing.unlockCost}
             </button>
           </footer>
+        </article>
+      `;
+    })
+    .join("");
+
+  for (const button of elements.skillUnlockShop.querySelectorAll("[data-blessing-purchase]")) {
+    button.addEventListener("click", () => {
+      const blessing = getBlessingDefinition(button.dataset.blessingPurchase);
+      if (!blessing || isBlessingGranted(progress.world, blessing.id) || progress.meta.totalCoins < blessing.unlockCost) {
+        return;
+      }
+      progress.meta.totalCoins -= blessing.unlockCost;
+      progress = grantBlessing(progress, blessing.id);
+      saveProgress(progress);
+      renderPersistentPanels();
+      renderLab();
+      showToast(`获得赐福：${blessing.name}`);
+    });
+  }
+
+  // 深赐：专属研究按赐福组织，以「已获赐福」为门槛而不是是否装配；共鸣升档会自动深赐。
+  elements.exclusiveUnlockShop.innerHTML = grantedBlessings
+    .map((blessing) => {
+      const skills = getBlessingSkillIds(blessing.id).map((skillId) => getSkillDefinition(skillId)).filter(Boolean);
+      const rows = skills
+        .flatMap((skill) => (skill.exclusiveUpgrades || []).map((exclusive) => ({ skill, exclusive })))
+        .map(({ skill, exclusive }) => {
+          const unlocked = progress.unlocks.exclusives[exclusive.id];
+          const prerequisiteUnlocked = !exclusive.metaPrerequisite || progress.unlocks.exclusives[exclusive.metaPrerequisite];
+          const affordable = progress.meta.totalCoins >= (exclusive.unlockCost || 0);
+          const disabled = unlocked || !prerequisiteUnlocked || !affordable;
+          const lockedReason = !prerequisiteUnlocked
+            ? `需先完成 ${getExclusiveDefinition(exclusive.metaPrerequisite)?.name}`
+            : `价格 ${exclusive.unlockCost || 0}`;
+
+          return `
+            <div class="exclusive-row ${unlocked ? "" : "locked"}">
+              <div class="exclusive-copy">
+                <strong>${skill.name} · ${exclusive.name}</strong>
+                <span class="card-note">${exclusive.description}</span>
+                <small>${unlocked ? "已完成" : lockedReason}</small>
+              </div>
+              <button class="mini-button ${disabled ? "is-disabled" : ""}" data-exclusive-purchase="${exclusive.id}" ${disabled ? "disabled" : ""}>
+                ${unlocked ? "已研究" : `研究 ${exclusive.unlockCost || 0}`}
+              </button>
+            </div>
+          `;
+        })
+        .join("");
+
+      if (!rows) {
+        return "";
+      }
+
+      return `
+        <article class="shop-card">
+          <div>
+            <strong>${blessing.name} · 深赐</strong>
+            <p class="card-note">${getResonanceText(blessing.id)}</p>
+          </div>
+          <div class="exclusive-list">${rows}</div>
         </article>
       `;
     })
@@ -1861,7 +1940,7 @@ function renderLibrary() {
     return createCodexCard(monster.name, discovered ? monster.description : "尚未遭遇，等待在战斗中发现。", discovered ? "已记录" : "未记录", !discovered);
   }).join("");
 
-  elements.codexSkills.innerHTML = SKILL_LIBRARY.map((skill) => {
+  elements.codexSkills.innerHTML = SKILL_LIBRARY.filter((skill) => !skill.retired).map((skill) => {
     const available = unlockedSkillIds.has(skill.id) || skill.startsUnlocked;
     const discovered = progress.codex.skills.includes(skill.id) || available;
     const exclusiveMarkup = (skill.exclusiveUpgrades || [])
@@ -2107,7 +2186,9 @@ function handleRunEnd(result) {
     return;
   }
 
+  const progressBeforeRun = progress;
   progress = applyRunResult(progress, result);
+  const resonanceLines = getResonanceGainLines(getResonanceGains(progressBeforeRun, progress));
   renderPersistentPanels();
 
   if (result.mode === "tutorial") {
@@ -2159,6 +2240,7 @@ function handleRunEnd(result) {
   }
 
   if (result.mode === "regionWar" && result.victory && region) {
+    const rewardMeta = getRewardMeta(region);
     progress = unlockRegionReward(progress, region.id, region.reward);
     progress = updateWorldState(progress, {
       tutorialCompleted: true,
@@ -2174,7 +2256,8 @@ function handleRunEnd(result) {
       title: `${getRegionTileLabel(region)} 已解放`,
       paragraphs: [
         `镇守 ${getRegionTileLabel(region)} 的 ${MONSTER_LIBRARY.find((monster) => monster.id === region.bossId)?.name || "Boss"} 已被击退。`,
-        `${getRewardMeta(region)}。新的相邻区域现在已经对你开放。`,
+        `${rewardMeta}。新的相邻区域现在已经对你开放。`,
+        ...resonanceLines,
       ],
       presentation: "cinematic",
       sceneTheme: "victory",
@@ -2199,6 +2282,7 @@ function handleRunEnd(result) {
     ["角色等级", `Lv.${result.level}`],
     ["击败害虫", `${result.kills}`],
     ["获得植物能量", `${result.coinsEarned}`],
+    ...resonanceLines.map((line) => ["赐福共鸣", line]),
   ]
     .map(
       ([label, value]) => `

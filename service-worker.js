@@ -1,5 +1,5 @@
-const STATIC_CACHE = "garden-survivor-static-v4";
-const RUNTIME_CACHE = "garden-survivor-runtime-v4";
+const STATIC_CACHE = "garden-survivor-static-v5";
+const RUNTIME_CACHE = "garden-survivor-runtime-v5";
 const APP_SHELL = [
   "./",
   "./index.html",

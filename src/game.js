@@ -902,7 +902,7 @@ export class GameRuntime {
         this.metaUnlocks.skills[skillId] = allowedSkillSet.has(skillId);
       }
     }
-    const preferredSkillId = options.initialSkillId ?? progress?.settings?.initialSkillId ?? "flyingSword";
+    const preferredSkillId = options.initialSkillId ?? progress?.settings?.initialSkillId ?? "elfArrow";
     const unlockedSkillIds = Array.isArray(options.allowedSkillIds) && options.allowedSkillIds.length > 0
       ? options.allowedSkillIds.filter((skillId) => Boolean(getSkillDefinition(skillId)))
       : SKILL_LIBRARY.filter((skill) => this.metaUnlocks.skills[skill.id] || skill.startsUnlocked).map((skill) => skill.id);
@@ -9449,6 +9449,7 @@ export class GameRuntime {
       regionId: this.session.regionId,
       characterId: this.session.selectedCharacterId,
       survivalTime: this.session.elapsed,
+      allowedSkillIds: [...(this.session.allowedSkillIds || [])],
       level: this.session.level,
       kills: this.session.kills,
       coinsEarned,

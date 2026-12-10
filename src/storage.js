@@ -1,4 +1,10 @@
-import { TALENT_LIBRARY, createDefaultUnlockState, normalizeDifficultyLevel, normalizeInitialSkillId } from "./data.js";
+import {
+  TALENT_LIBRARY,
+  createDefaultUnlockState,
+  getSkillDefinition,
+  normalizeDifficultyLevel,
+  normalizeInitialSkillId,
+} from "./data.js";
 import {
   INNATE_SKILL_IDS,
   MAX_ESSENCE_SLOTS,
@@ -9,9 +15,13 @@ import {
   createDefaultWorldState,
   getBlessingDefinition,
   getBlessingEquippableSkillIds,
+  getBlessingSkillIds,
+  getResonanceMaxSeconds,
+  getResonanceTier,
 } from "./garden-data.js";
 
 const STORAGE_KEY = "sunny-survival-progress-v1";
+const PROGRESS_VERSION = 5;
 
 function createTalentState() {
   return Object.fromEntries(TALENT_LIBRARY.map((talent) => [talent.id, 0]));
@@ -19,7 +29,7 @@ function createTalentState() {
 
 export function createDefaultProgress() {
   return {
-    version: 4,
+    version: PROGRESS_VERSION,
     meta: {
       totalCoins: 0,
       runs: 0,
@@ -29,7 +39,7 @@ export function createDefaultProgress() {
     },
     settings: {
       difficultyLevel: 1,
-      initialSkillId: "flyingSword",
+      initialSkillId: "elfArrow",
       eyeComfortMode: false,
       muted: false,
       reducedMotion: false,
@@ -58,7 +68,7 @@ function normalizeBlessings(rawWorld, legacyCharacters) {
     if (!getBlessingDefinition(characterId)) {
       continue;
     }
-    blessings[characterId] = { granted: true, resonance: 0, essence: false };
+    blessings[characterId] = { granted: true, resonanceTime: 0, deepCount: 0, essence: false };
   }
 
   const rawBlessings = rawWorld?.blessings && typeof rawWorld.blessings === "object" ? rawWorld.blessings : {};
@@ -67,9 +77,12 @@ function normalizeBlessings(rawWorld, legacyCharacters) {
     if (!definition || !entry || typeof entry !== "object") {
       continue;
     }
+    const resonanceTime = clampInt(entry.resonanceTime, 0, 0, getResonanceMaxSeconds(blessingId));
     blessings[blessingId] = {
       granted: Boolean(entry.granted),
-      resonance: clampInt(entry.resonance, 0, 0, definition.resonanceMax || 0),
+      resonanceTime,
+      // 已深赐档数不能超过当前档位。
+      deepCount: clampInt(entry.deepCount, 0, 0, getResonanceTier(blessingId, resonanceTime)),
       // 本源是 P3 内容；只有当该提供者确实定义了本源时才保留标记。
       essence: Boolean(entry.essence) && Boolean(definition.essence),
     };
@@ -77,7 +90,7 @@ function normalizeBlessings(rawWorld, legacyCharacters) {
 
   // 主角赐福恒定已授予。
   blessings[PROTAGONIST_BLESSING_ID] = {
-    ...(blessings[PROTAGONIST_BLESSING_ID] || { resonance: 0, essence: false }),
+    ...(blessings[PROTAGONIST_BLESSING_ID] || { resonanceTime: 0, deepCount: 0, essence: false }),
     granted: true,
   };
 
@@ -193,7 +206,7 @@ function mergeProgress(raw) {
   };
 
   return {
-    version: 4,
+    version: PROGRESS_VERSION,
     meta,
     settings,
     talents,
@@ -243,8 +256,91 @@ export function applyRunResult(progress, result) {
     }
   }
 
+  accrueResonanceInPlace(next, result.allowedSkillIds, result.survivalTime);
+
   saveProgress(next);
   return next;
+}
+
+// 深赐候选：本局携带的该赐福技能中，尚未解锁且前置已满足的专属，取价格最高的一项。
+function pickDeepBlessingExclusive(unlocks, skillIds) {
+  let picked = null;
+  for (const skillId of skillIds) {
+    for (const exclusive of getSkillDefinition(skillId)?.exclusiveUpgrades || []) {
+      if (unlocks.exclusives[exclusive.id]) {
+        continue;
+      }
+      if (exclusive.metaPrerequisite && !unlocks.exclusives[exclusive.metaPrerequisite]) {
+        continue;
+      }
+      if (!picked || (exclusive.unlockCost || 0) > (picked.unlockCost || 0)) {
+        picked = exclusive;
+      }
+    }
+  }
+  return picked;
+}
+
+// 共鸣：本局携带了哪份赐福的技能，那份赐福就累计本局出战时间；每跨过一档深赐一项专属。
+// 深赐只从本局携带的技能中挑；没挑到的档位留作待深赐（档位 − deepCount），下次携带时补发。
+function accrueResonanceInPlace(progress, carriedSkillIds, survivalTime) {
+  const seconds = Math.max(0, Math.floor(Number(survivalTime) || 0));
+  const carried = new Set(Array.isArray(carriedSkillIds) ? carriedSkillIds : []);
+  if (seconds === 0 || carried.size === 0) {
+    return;
+  }
+
+  for (const [blessingId, entry] of Object.entries(progress.world.blessings)) {
+    if (!entry?.granted) {
+      continue;
+    }
+    const carriedSkills = getBlessingSkillIds(blessingId).filter((skillId) => carried.has(skillId));
+    if (carriedSkills.length === 0) {
+      continue;
+    }
+
+    entry.resonanceTime = Math.min(getResonanceMaxSeconds(blessingId), entry.resonanceTime + seconds);
+    const tier = getResonanceTier(blessingId, entry.resonanceTime);
+
+    while (entry.deepCount < tier) {
+      const exclusive = pickDeepBlessingExclusive(progress.unlocks, carriedSkills);
+      if (!exclusive) {
+        break;
+      }
+      progress.unlocks.exclusives[exclusive.id] = true;
+      progress.unlocks.disabledExclusives[exclusive.id] = false;
+      entry.deepCount += 1;
+    }
+  }
+}
+
+// 待深赐档数：只在名下技能还有可深赐的专属时才算数，避免显示永远领不到的档位。
+export function getPendingDeepCount(progress, blessingId) {
+  const entry = progress?.world?.blessings?.[blessingId];
+  if (!entry?.granted) {
+    return 0;
+  }
+  const owed = getResonanceTier(blessingId, entry.resonanceTime) - entry.deepCount;
+  if (owed <= 0 || !pickDeepBlessingExclusive(progress.unlocks, getBlessingSkillIds(blessingId))) {
+    return 0;
+  }
+  return owed;
+}
+
+// 对比结算前后的存档，得出本局的共鸣升档与深赐专属，供结算界面展示。
+export function getResonanceGains(before, after) {
+  const tierUps = [];
+  for (const [blessingId, entry] of Object.entries(after?.world?.blessings || {})) {
+    const fromTier = getResonanceTier(blessingId, before?.world?.blessings?.[blessingId]?.resonanceTime || 0);
+    const toTier = getResonanceTier(blessingId, entry?.resonanceTime || 0);
+    if (toTier > fromTier) {
+      tierUps.push({ blessingId, tier: toTier });
+    }
+  }
+  const exclusiveIds = Object.keys(after?.unlocks?.exclusives || {}).filter(
+    (exclusiveId) => after.unlocks.exclusives[exclusiveId] && !before?.unlocks?.exclusives?.[exclusiveId],
+  );
+  return { tierUps, exclusiveIds };
 }
 
 export function purchaseTalent(progress, talent, currentLevel) {
@@ -334,7 +430,8 @@ function grantBlessingInPlace(world, blessingId) {
 
   world.blessings[blessingId] = {
     granted: true,
-    resonance: existing?.resonance || 0,
+    resonanceTime: existing?.resonanceTime || 0,
+    deepCount: existing?.deepCount || 0,
     essence: Boolean(existing?.essence) && Boolean(definition.essence),
   };
 

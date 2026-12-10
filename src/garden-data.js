@@ -1,3 +1,5 @@
+import { SKILL_LIBRARY } from "./skills.js";
+
 const REGION_COLUMNS = 6;
 const REGION_ROWS = 6;
 
@@ -664,14 +666,37 @@ function createRegion(regionIndex) {
 
 export const GARDEN_REGIONS = Array.from({ length: REGION_COLUMNS * REGION_ROWS }, (_, index) => createRegion(index));
 
-/* ── 赐福系统（P1：初赐 + 技能槽）──
+/* ── 赐福系统（P1：初赐 + 技能槽；P2：深赐 + 共鸣）──
    见 docs/blessing-system.md。
 
    模型：主角固定为小精灵，其余角色不再作为可选角色，而是「赐福提供者」。
    赐福分三层：初赐（解锁技能）/ 深赐（解锁该技能专属）/ 本源（整套构筑的特性）。
-   P1 只实装初赐与技能槽；深赐沿用既有 unlocks.exclusives，本源仅预留结构。 */
+   P1 实装初赐与技能槽；P2 实装深赐与共鸣（深赐写入既有 unlocks.exclusives）；本源仅预留结构。 */
 
 export const PROTAGONIST_BLESSING_ID = "spriteScout";
+
+// 共鸣：按该赐福技能被携带出战的累计时间（秒）计，每跨过一档深赐一项专属。
+// 跨档时若本局没带可深赐的技能，这一档记为待深赐，下次携带名下技能出战时补发。
+export const RESONANCE_TIER_SECONDS = [600, 1800, 3600];
+// 主角每局都在累计（精灵箭术恒定携带），名下精灵箭术有 4 项非初始专属，因此单独给 4 档。
+export const PROTAGONIST_RESONANCE_TIER_SECONDS = [600, 1800, 3600, 5400];
+
+export function getResonanceTiers(blessingId) {
+  return blessingId === PROTAGONIST_BLESSING_ID ? PROTAGONIST_RESONANCE_TIER_SECONDS : RESONANCE_TIER_SECONDS;
+}
+
+export function getResonanceMaxSeconds(blessingId) {
+  const tiers = getResonanceTiers(blessingId);
+  return tiers[tiers.length - 1];
+}
+
+export function getResonanceTier(blessingId, resonanceTime) {
+  return getResonanceTiers(blessingId).filter((threshold) => resonanceTime >= threshold).length;
+}
+
+export function getNextResonanceThreshold(blessingId, resonanceTime) {
+  return getResonanceTiers(blessingId).find((threshold) => resonanceTime < threshold) ?? null;
+}
 
 // 技能槽：拥有很多、能带的很少，稀缺性是整套系统成立的前提。
 export const DEFAULT_SKILL_SLOTS = 2;
@@ -796,11 +821,12 @@ function createBlessing(character, index) {
     skillId: character.skillId,
     // 主角自身的力量：恒定可用，不占技能槽
     innate,
-    // flyingSword 不属于任何提供者，暂挂在主角名下以免内容废弃。
-    // 它会占用技能槽，不享受 innate 待遇。归属待定，见 docs/blessing-system.md 第八节。
-    extraSkillIds: innate ? ["flyingSword"] : [],
+    // 名下挂靠的额外技能（目前没有）。
+    extraSkillIds: [],
     sourceRegionId: `region-${index + 1}`,
-    resonanceMax: 3,
+    // 渠道 B：研究所兑换初赐的价格，沿用签名技能的 unlockCost。
+    unlockCost: innate ? 0 : SKILL_LIBRARY.find((skill) => skill.id === character.skillId)?.unlockCost || 0,
+    resonanceMax: getResonanceTiers(character.id).length,
     essence: ESSENCE_BY_PROVIDER[character.id] || null,
   };
 }
@@ -843,6 +869,12 @@ export function getBlessingEquippableSkillIds(blessingId) {
   }
   const skillIds = blessing.innate ? [] : [blessing.skillId];
   return [...skillIds, ...blessing.extraSkillIds];
+}
+
+// 某份赐福名下的全部技能（含固有技能），用于共鸣累计与深赐归属。
+export function getBlessingSkillIds(blessingId) {
+  const blessing = getBlessingDefinition(blessingId);
+  return blessing ? [blessing.skillId, ...blessing.extraSkillIds] : [];
 }
 
 /* ── Character Archive ──
@@ -981,15 +1013,14 @@ export function isRegionAdjacentToLiberated(regionId, liberatedRegionIds) {
 
 export function createDefaultBlessingState() {
   return {
-    [PROTAGONIST_BLESSING_ID]: { granted: true, resonance: 0, essence: false },
+    [PROTAGONIST_BLESSING_ID]: { granted: true, resonanceTime: 0, deepCount: 0, essence: false },
   };
 }
 
 export function createDefaultLoadout() {
   return {
     // 主角固有技能不入列（恒定可用、不占槽）。
-    // 飞剑术默认装配：沿用旧版「初始技能为飞剑术」的手感，也避免开局只有一个技能。
-    skillIds: ["flyingSword"],
+    skillIds: [],
     essenceIds: [],
     skillSlots: DEFAULT_SKILL_SLOTS,
     essenceSlots: DEFAULT_ESSENCE_SLOTS,

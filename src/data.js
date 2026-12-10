@@ -1076,7 +1076,7 @@ export function getSpecialBoonDefinition(boonId) {
 }
 
 export function normalizeInitialSkillId(value, unlocks) {
-  const fallback = "flyingSword";
+  const fallback = "elfArrow";
   const definition = getSkillDefinition(value);
   if (!definition) {
     return fallback;

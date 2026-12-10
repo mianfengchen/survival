@@ -58,7 +58,9 @@ export const SKILL_LIBRARY = [
     name: "飞剑术",
     description: "朝最近敌人的方向射出直线飞剑，初始不带追踪效果，命中后消失。",
     color: "#6cb9ff",
-    startsUnlocked: true,
+    // 暂停使用：不属于任何赐福、无法装配，也不在图书馆展示。数据与实现保留。
+    retired: true,
+    startsUnlocked: false,
     unlockCost: 0,
     starterExclusiveId: "swordPierce",
     maxLevel: 5,
