@@ -6,22 +6,29 @@ import {
   normalizeInitialSkillId,
 } from "./data.js";
 import {
+  BRANCH_BOON_IDS,
+  GARDEN_REGIONS,
   INNATE_SKILL_IDS,
   MAX_ESSENCE_SLOTS,
   MAX_SKILL_SLOTS,
   PROTAGONIST_BLESSING_ID,
+  STARTER_BOON_IDS,
+  WAR_DIFFICULTIES,
   createDefaultBlessingState,
   createDefaultLoadout,
   createDefaultWorldState,
   getBlessingDefinition,
   getBlessingEquippableSkillIds,
   getBlessingSkillIds,
+  getLandscapeDefinition,
+  getRegionDefinition,
   getResonanceMaxSeconds,
   getResonanceTier,
+  getStarEnergyReward,
 } from "./garden-data.js";
 
 const STORAGE_KEY = "sunny-survival-progress-v1";
-const PROGRESS_VERSION = 5;
+const PROGRESS_VERSION = 6;
 
 function createTalentState() {
   return Object.fromEntries(TALENT_LIBRARY.map((talent) => [talent.id, 0]));
@@ -60,16 +67,8 @@ function clampInt(value, fallbackValue, min, max) {
   return Math.max(min, Math.min(max, parsed));
 }
 
-function normalizeBlessings(rawWorld, legacyCharacters) {
+function normalizeBlessings(rawWorld) {
   const blessings = createDefaultBlessingState();
-
-  // 迁移：旧存档的 world.unlockedCharacters 直接转为「已授予初赐」。
-  for (const characterId of Array.isArray(legacyCharacters) ? legacyCharacters : []) {
-    if (!getBlessingDefinition(characterId)) {
-      continue;
-    }
-    blessings[characterId] = { granted: true, resonanceTime: 0, deepCount: 0, essence: false };
-  }
 
   const rawBlessings = rawWorld?.blessings && typeof rawWorld.blessings === "object" ? rawWorld.blessings : {};
   for (const [blessingId, entry] of Object.entries(rawBlessings)) {
@@ -160,9 +159,46 @@ function normalizeLoadout(rawWorld, blessings) {
   return { skillIds, essenceIds, skillSlots, essenceSlots };
 }
 
+function uniqueValid(list, isValid, fallbackList) {
+  return Array.isArray(list) ? [...new Set(list.filter(isValid))] : [...fallbackList];
+}
+
+function normalizeRegionStars(rawStars) {
+  const stars = {};
+  if (!rawStars || typeof rawStars !== "object") {
+    return stars;
+  }
+  const difficultyIds = new Set(WAR_DIFFICULTIES.map((difficulty) => difficulty.id));
+  for (const [regionId, cleared] of Object.entries(rawStars)) {
+    if (!getRegionDefinition(regionId) || !Array.isArray(cleared)) {
+      continue;
+    }
+    const valid = [...new Set(cleared.filter((difficultyId) => difficultyIds.has(difficultyId)))];
+    if (valid.length > 0) {
+      stars[regionId] = valid;
+    }
+  }
+  return stars;
+}
+
+// 地图进度相关字段：只保留当前地图里存在的节点、景观与增益。
+function normalizeWorldProgress(rawWorld, fallbackWorld) {
+  const liberatedRegions = uniqueValid(rawWorld?.liberatedRegions, (id) => Boolean(getRegionDefinition(id)), fallbackWorld.liberatedRegions);
+  if (!liberatedRegions.includes(GARDEN_REGIONS[0].id)) {
+    liberatedRegions.unshift(GARDEN_REGIONS[0].id);
+  }
+  return {
+    liberatedRegions,
+    unlockedLandscapes: uniqueValid(rawWorld?.unlockedLandscapes, (id) => Boolean(getLandscapeDefinition(id)), fallbackWorld.unlockedLandscapes),
+    unlockedBoons: uniqueValid(rawWorld?.unlockedBoons, (id) => BRANCH_BOON_IDS.includes(id), fallbackWorld.unlockedBoons),
+    regionStars: normalizeRegionStars(rawWorld?.regionStars),
+  };
+}
+
 function mergeProgress(raw) {
   const fallback = createDefaultProgress();
-  if (!raw || typeof raw !== "object") {
+  // 第 3 阶段起地图结构整体重做，旧版本存档不做迁移，直接从新档开始。
+  if (!raw || typeof raw !== "object" || raw.version !== PROGRESS_VERSION) {
     return fallback;
   }
 
@@ -189,18 +225,11 @@ function mergeProgress(raw) {
     skills: Array.isArray(raw.codex?.skills) ? [...new Set(raw.codex.skills)] : [],
   };
   const fallbackWorld = createDefaultWorldState();
-  // 旧字段：角色选择模型已被赐福系统取代，解构出来避免残留在存档里。
-  const { unlockedCharacters: legacyCharacters, selectedCharacterId: _legacySelectedCharacter, ...rawWorld } = raw.world || {};
-  const blessings = normalizeBlessings(raw.world, legacyCharacters);
+  const blessings = normalizeBlessings(raw.world);
   const world = {
     ...fallbackWorld,
-    ...rawWorld,
-    liberatedRegions: Array.isArray(raw.world?.liberatedRegions)
-      ? [...new Set(raw.world.liberatedRegions)]
-      : fallbackWorld.liberatedRegions,
-    unlockedLandscapes: Array.isArray(raw.world?.unlockedLandscapes)
-      ? [...new Set(raw.world.unlockedLandscapes)]
-      : fallbackWorld.unlockedLandscapes,
+    ...(raw.world || {}),
+    ...normalizeWorldProgress(raw.world, fallbackWorld),
     blessings,
     loadout: normalizeLoadout(raw.world, blessings),
   };
@@ -389,15 +418,10 @@ export function setExclusiveEnabled(progress, exclusiveId, enabled) {
 
 export function updateWorldState(progress, partialWorld) {
   const next = mergeProgress(progress);
+  const merged = { ...next.world, ...partialWorld };
   next.world = {
-    ...next.world,
-    ...partialWorld,
-    liberatedRegions: Array.isArray(partialWorld?.liberatedRegions)
-      ? [...new Set(partialWorld.liberatedRegions)]
-      : next.world.liberatedRegions,
-    unlockedLandscapes: Array.isArray(partialWorld?.unlockedLandscapes)
-      ? [...new Set(partialWorld.unlockedLandscapes)]
-      : next.world.unlockedLandscapes,
+    ...merged,
+    ...normalizeWorldProgress(merged, next.world),
     blessings: partialWorld?.blessings && typeof partialWorld.blessings === "object"
       ? normalizeBlessings({ blessings: partialWorld.blessings })
       : next.world.blessings,
@@ -484,20 +508,52 @@ export function expandSkillSlots(progress, amount = 1) {
   return next;
 }
 
-export function unlockRegionReward(progress, regionId, reward) {
+// 首次解放节点：记为已解放并发放该节点的全部奖励（赐福 / 景观 / 特殊增益）。重复解放不会重复发放。
+export function liberateRegion(progress, regionId) {
   const next = mergeProgress(progress);
-  if (!next.world.liberatedRegions.includes(regionId)) {
-    next.world.liberatedRegions.push(regionId);
+  const region = getRegionDefinition(regionId);
+  if (!region || next.world.liberatedRegions.includes(regionId)) {
+    return next;
   }
+  next.world.liberatedRegions.push(regionId);
 
-  // "character" 为旧版奖励类型，保留以兼容途中存档。
-  if ((reward?.type === "blessing" || reward?.type === "character") && reward.targetId) {
-    grantBlessingInPlace(next.world, reward.targetId);
-  }
-
-  if (reward?.type === "landscape" && reward.targetId && !next.world.unlockedLandscapes.includes(reward.targetId)) {
-    next.world.unlockedLandscapes.push(reward.targetId);
+  for (const reward of region.rewards) {
+    if (reward.type === "blessing") {
+      grantBlessingInPlace(next.world, reward.targetId);
+    } else if (reward.type === "landscape" && !next.world.unlockedLandscapes.includes(reward.targetId)) {
+      next.world.unlockedLandscapes.push(reward.targetId);
+    } else if (reward.type === "boon" && !next.world.unlockedBoons.includes(reward.targetId)) {
+      next.world.unlockedBoons.push(reward.targetId);
+    }
   }
 
   return next;
+}
+
+// 难度星：该节点该档难度首次通关时记 1 颗星，并一次性发放植物能量。
+export function awardRegionStar(progress, regionId, difficultyId) {
+  const next = mergeProgress(progress);
+  if (!getRegionDefinition(regionId) || !WAR_DIFFICULTIES.some((difficulty) => difficulty.id === difficultyId)) {
+    return next;
+  }
+  const cleared = next.world.regionStars[regionId] || [];
+  if (cleared.includes(difficultyId)) {
+    return next;
+  }
+  next.world.regionStars[regionId] = [...cleared, difficultyId];
+  next.meta.totalCoins += getStarEnergyReward(regionId, difficultyId);
+  return next;
+}
+
+export function getRegionStarCount(world, regionId) {
+  return world?.regionStars?.[regionId]?.length || 0;
+}
+
+export function getTotalStarCount(world) {
+  return Object.values(world?.regionStars || {}).reduce((sum, cleared) => sum + cleared.length, 0);
+}
+
+// 本局猎杀波可抽到的特殊增益：开局 3 个 + 增益分支解锁的。
+export function getAllowedBoonIds(world) {
+  return [...STARTER_BOON_IDS, ...(world?.unlockedBoons || []).filter((id) => !STARTER_BOON_IDS.includes(id))];
 }

@@ -3463,6 +3463,31 @@ export class PixiRenderer {
         beginFill(graphics, effect.accent || "#c8ffb8", 0.65 * fade);
         graphics.drawCircle(beadX, beadY, 3.6 * fade);
         graphics.endFill();
+      } else if (effect.kind === "landscapeAura") {
+        // 景观光环：ring 扩散环、orb 持续光点、zone 跟随角色的光罩。
+        if (effect.shape === "ring") {
+          const fade = 1 - progress;
+          const r = effect.radius * (0.35 + progress * 0.65);
+          setLine(graphics, 6 * fade, effect.color || "#ffffff");
+          graphics.drawCircle(effect.x, effect.y, r);
+          setLine(graphics, 2 * fade, effect.accent || "#ffffff");
+          graphics.drawCircle(effect.x, effect.y, r * 0.82);
+        } else if (effect.shape === "orb") {
+          const pulse = 1 + Math.sin(this.getMotionTime(0.008) + effect.x * 0.01) * 0.12;
+          beginFill(graphics, effect.color || "#ffffff", 0.32);
+          graphics.drawCircle(effect.x, effect.y, effect.radius * pulse);
+          graphics.endFill();
+          beginFill(graphics, effect.accent || "#ffffff", 0.85);
+          graphics.drawCircle(effect.x, effect.y, effect.radius * 0.42);
+          graphics.endFill();
+        } else {
+          const fade = Math.min(1, (1 - progress) * 4);
+          beginFill(graphics, effect.color || "#ffffff", 0.08 * fade);
+          graphics.drawCircle(effect.x, effect.y, effect.radius);
+          graphics.endFill();
+          setLine(graphics, 3 * fade, effect.accent || effect.color || "#ffffff");
+          graphics.drawCircle(effect.x, effect.y, effect.radius);
+        }
       } else if (effect.kind === "soulStrip") {
         // 灵魂剥离: a spectral ring tears open and wisps peel outward as the soul leaves.
         const fade = 1 - progress;

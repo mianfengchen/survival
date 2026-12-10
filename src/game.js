@@ -337,6 +337,79 @@ const WAVE_FINALE_POOL = Object.freeze(["surge", "split", "raid"]);
 const WAVE_BODY_POOL = Object.freeze(["cull", "purge", "gather", "hold", "altar", "sweep", "split", "raid"]);
 const WAVE_SHORT_ROUND_SECONDS = 360;
 const WAVE_SHORT_INTERMISSION_SECONDS = 8;
+// 8–10 分钟的主干关与分支节点用 5 波：8 波的话休整会吃掉近三成时间。
+const WAVE_MEDIUM_ROUND_SECONDS = 720;
+const WAVE_SLOT_COUNT_MEDIUM = 5;
+const WAVE_ELITE_SLOTS_MEDIUM = Object.freeze([2, 4]);
+const WAVE_MEDIUM_INTERMISSION_SECONDS = 12;
+// 挑战战每波叠加的词条数。
+const CHALLENGE_MODIFIER_COUNT = 2;
+
+// 精英首领收尾：数量随难度档位增加，生命为普通精英的倍数。
+const FINALE_LEADER_BASE_COUNT = 2;
+const FINALE_LEADER_HEALTH_SCALE = 2.6;
+const FINALE_LEADER_TUTORIAL_HEALTH_SCALE = 0.6;
+const FINALE_LEADER_RADIUS_BONUS = 8;
+
+// 景观「日晷花坛」光环：每 60 秒一次正午，吸取全图经验并短暂加快技能冷却。
+const SUNDIAL_NOON_INTERVAL = 60;
+const SUNDIAL_NOON_DURATION = 6;
+const SUNDIAL_NOON_MAX_HASTE = 0.5;
+
+// 其余景观光环（见 docs/design-notes.md「景观光环」）。效果幅度按光环强度缩放，触发频率不变。
+// 镜露池「倒影」：闪现后在原地留下倒影，引走附近害虫。
+const MIRROR_DECOY_DURATION = 4;
+const MIRROR_DECOY_BASE_RADIUS = 80;
+const MIRROR_DECOY_RADIUS_PER_STRENGTH = 220;
+// 风拱廊「穿堂风」：定时把害虫往同一方向推开并减速。
+const WIND_GUST_INTERVAL = 20;
+const WIND_GUST_PUSH = 240;
+const WIND_GUST_SLOW = 2;
+// 月桥石径「月相」：定时入夜，害虫变慢、暴击率提高。
+const MOON_NIGHT_INTERVAL = 90;
+const MOON_NIGHT_DURATION = 12;
+const MOON_NIGHT_ENEMY_SLOW = 0.3;
+const MOON_NIGHT_CRIT_BONUS = 0.15;
+// 蕨影迷宫「迷途」：身边的害虫定时有几率原地打转。
+const FERN_CONFUSE_INTERVAL = 3;
+const FERN_CONFUSE_RADIUS = 220;
+const FERN_CONFUSE_CHANCE = 0.25;
+const FERN_CONFUSE_DURATION = 1.5;
+// 琥珀凉亭「封存」：定时清掉身边的敌方弹幕。
+const AMBER_SEAL_INTERVAL = 40;
+const AMBER_SEAL_BASE_RADIUS = 120;
+const AMBER_SEAL_RADIUS_PER_STRENGTH = 380;
+// 孢风塔「孢雨」：定时下孢子雨，全场害虫叠孢毒。
+const SPORE_RAIN_INTERVAL = 30;
+const SPORE_RAIN_DURATION = 8;
+const SPORE_RAIN_TICK = 1;
+const SPORE_RAIN_DAMAGE_BASE = 4;
+const SPORE_RAIN_DAMAGE_PER_LEVEL = 0.8;
+// 常春门「守门」：低血时长出藤墙挡住接触伤害，一局有限次数。
+const IVY_WALL_THRESHOLD = 0.3;
+const IVY_WALL_CHARGES = 2;
+const IVY_WALL_DURATION = 5;
+const IVY_WALL_RADIUS = 96;
+// 星泉井「流星」：定时砸向虫最多的地方，伤害随等级成长。
+const STAR_METEOR_INTERVAL = 25;
+const STAR_METEOR_RADIUS = 150;
+const STAR_METEOR_DAMAGE_BASE = 60;
+const STAR_METEOR_DAMAGE_PER_LEVEL = 14;
+// 苔光实验台「采样」：波间商店多上架、刷新更便宜。
+const MOSS_LAB_EXTRA_OFFER_STRENGTH = 0.3;
+const MOSS_LAB_FREE_REFRESH_STRENGTH = 0.6;
+// 授粉回廊「授粉」：拾取经验时有几率开花，稍后炸开。
+const POLLEN_BLOOM_CHANCE = 0.1;
+const POLLEN_BLOOM_DELAY = 2;
+const POLLEN_BLOOM_RADIUS = 90;
+const POLLEN_BLOOM_DAMAGE_BASE = 24;
+const POLLEN_BLOOM_DAMAGE_PER_LEVEL = 6;
+// 晶露露台「凝晶」：每击败一定数量的害虫结出一颗晶露，拾取回血并短暂无敌。
+const CRYSTAL_KILLS_PER_DROP = 120;
+const CRYSTAL_HEAL_RATIO = 0.15;
+const CRYSTAL_SHIELD_SECONDS = 3;
+const CRYSTAL_PICKUP_RADIUS = 30;
+const CRYSTAL_LIFETIME = 30;
 
 // The tutorial does NOT share the campaign skeleton. Reusing it meant slot 2 was always
 // 猎杀 (3 elites) and slot 3 was always drawn from the high-pressure finale pool, then a
@@ -572,6 +645,49 @@ function getWaveTypeDefinition(typeId) {
 
 function getWaveModifierDefinition(modifierId) {
   return WAVE_MODIFIER_LIBRARY.find((item) => item.id === modifierId) || WAVE_MODIFIER_LIBRARY[0];
+}
+
+function createLandscapeAuraState() {
+  return {
+    decoy: null,
+    gustTimer: WIND_GUST_INTERVAL,
+    nightTimer: MOON_NIGHT_INTERVAL,
+    nightActiveTimer: 0,
+    confuseTimer: FERN_CONFUSE_INTERVAL,
+    amberTimer: AMBER_SEAL_INTERVAL,
+    rainTimer: SPORE_RAIN_INTERVAL,
+    rainActiveTimer: 0,
+    rainTickTimer: 0,
+    ivyCharges: IVY_WALL_CHARGES,
+    ivyWallTimer: 0,
+    meteorTimer: STAR_METEOR_INTERVAL,
+    shopFreeRefreshUsed: false,
+    blooms: [],
+    crystals: [],
+    killsSinceCrystal: 0,
+  };
+}
+
+// 多个词条叠加时各项倍率相乘，名称与说明依次拼接。
+function combineWaveModifiers(modifierIds) {
+  const definitions = (modifierIds || []).map(getWaveModifierDefinition).filter((modifier) => modifier.id !== "calm");
+  if (definitions.length === 0) {
+    return WAVE_MODIFIER_LIBRARY[0];
+  }
+  if (definitions.length === 1) {
+    return definitions[0];
+  }
+  const multiply = (key) => definitions.reduce((product, modifier) => product * (modifier[key] ?? 1), 1);
+  return {
+    id: definitions.map((modifier) => modifier.id).join("+"),
+    name: definitions.map((modifier) => modifier.name).join("·"),
+    description: definitions.map((modifier) => modifier.description).join(" "),
+    speedScale: multiply("speedScale"),
+    healthScale: multiply("healthScale"),
+    densityScale: multiply("densityScale"),
+    damageScale: multiply("damageScale"),
+    expScale: multiply("expScale"),
+  };
 }
 const UPGRADE_CHOICE_WEIGHTS = Object.freeze({
   general: 1,
@@ -940,6 +1056,18 @@ export class GameRuntime {
       difficultyLevel,
       difficultyProfile,
       bossId: bossDefinition.id,
+      // 收尾方式：boss = 刷出区域 Boss；leader = 刷出精英首领，全部击败即胜利。
+      finale: options.finale === "leader" ? "leader" : "boss",
+      finaleLeadersRemaining: 0,
+      // 挑战战：每一波都叠加两个非平静词条。
+      challenge: Boolean(options.challenge),
+      // 猎杀波可抽到的特殊增益；未传入时不限制。
+      allowedBoonIds: Array.isArray(options.allowedBoonIds) ? new Set(options.allowedBoonIds) : null,
+      // 景观光环：{ 景观 id: 强度 0–1 }
+      landscapeAuras: Object.fromEntries((options.landscapeAuras || []).map((aura) => [aura.landscapeId, aura.strength])),
+      noonTimer: SUNDIAL_NOON_INTERVAL,
+      noonActiveTimer: 0,
+      aura: createLandscapeAuraState(),
       startingSkillId,
       upgradesExhaustedNotified: false,
       pendingSpecialChoices: 0,
@@ -950,7 +1078,7 @@ export class GameRuntime {
       wavePhase: "combat",
       waveTimer: 0,
       waveTypeId: "cull",
-      waveModifierId: "calm",
+      waveModifierIds: ["calm"],
       waveKillBaseline: 0,
       waveKillGoal: 0,
       waveEliteKills: 0,
@@ -1020,7 +1148,7 @@ export class GameRuntime {
     this.lastTimestamp = 0;
     this.callbacks.onSessionLabel?.(
       "战斗进行中",
-      `起始技能：${getSkillDefinition(startingSkillId)?.name || "飞剑术"}，撑过 ${this.getWaveCount()} 个波次并击败最终 Boss`
+      `起始技能：${getSkillDefinition(startingSkillId)?.name || "精灵箭术"}，撑过 ${this.getWaveCount()} 个波次并${this.session.finale === "leader" ? "击败精英首领" : "击败最终 Boss"}`
     );
     this.callbacks.onOverlayChange?.(null);
     this.emitHud();
@@ -1086,11 +1214,11 @@ export class GameRuntime {
     const resumeType = this.getCurrentWaveType();
     this.callbacks.onSessionLabel?.(
       this.session?.bossSpawned
-        ? "Boss 战"
+        ? this.getFinaleLabel()
         : this.session?.wavePhase === "intermission"
           ? "波间休整"
           : `第 ${this.session?.waveIndex || 1}/${this.getWaveCount()} 波 · ${resumeType.name}`,
-      this.session?.bossSpawned ? "击败最终 Boss 即可获胜" : resumeType.objective,
+      this.session?.bossSpawned ? this.getFinaleObjective() : resumeType.objective,
     );
     this.lastTimestamp = 0;
     window.requestAnimationFrame((timestamp) => this.loop(timestamp));
@@ -1333,7 +1461,13 @@ export class GameRuntime {
   }
 
   buildSpecialBoonChoices() {
-    const available = SPECIAL_BOON_LIBRARY.filter((boon) => (this.specialBoonLevels[boon.id] || 0) <= 0 && this.isSpecialBoonAvailable(boon.id));
+    const allowed = this.session?.allowedBoonIds || null;
+    const available = SPECIAL_BOON_LIBRARY.filter(
+      (boon) =>
+        (!allowed || allowed.has(boon.id)) &&
+        (this.specialBoonLevels[boon.id] || 0) <= 0 &&
+        this.isSpecialBoonAvailable(boon.id),
+    );
 
     return pickRandom(available, SPECIAL_BOON_CHOICE_COUNT).map((boon) => ({
       key: `special:${boon.id}`,
@@ -1620,6 +1754,8 @@ export class GameRuntime {
       }
     }
 
+    this.updateLandscapeAuras(delta);
+
     this.hudClock += delta;
     if (this.hudClock >= 0.12) {
       this.hudClock = 0;
@@ -1675,6 +1811,7 @@ export class GameRuntime {
     if (this.hasSpecialBoon("mirrorImage")) {
       this.spawnMirrorImage(previousX, previousY);
     }
+    this.spawnMirrorDecoy(previousX, previousY);
     this.callbacks.onToast?.(this.hasSpecialBoon("safeTeleport") ? "传送完成" : "闪现完成");
     this.emitHud();
   }
@@ -1784,11 +1921,16 @@ export class GameRuntime {
     const roundDuration = Math.max(60, this.session?.roundDurationSeconds || ROUND_DURATION_SECONDS);
     const tutorial = this.session?.mode === "tutorial";
     const short = roundDuration <= WAVE_SHORT_ROUND_SECONDS;
-    const slotCount = short ? WAVE_SLOT_COUNT_SHORT : WAVE_SLOT_COUNT_FULL;
-    const eliteSlots = short ? WAVE_ELITE_SLOTS_SHORT : WAVE_ELITE_SLOTS_FULL;
+    const medium = !short && roundDuration <= WAVE_MEDIUM_ROUND_SECONDS;
+    const slotCount = short ? WAVE_SLOT_COUNT_SHORT : medium ? WAVE_SLOT_COUNT_MEDIUM : WAVE_SLOT_COUNT_FULL;
+    const eliteSlots = short ? WAVE_ELITE_SLOTS_SHORT : medium ? WAVE_ELITE_SLOTS_MEDIUM : WAVE_ELITE_SLOTS_FULL;
     // The tutorial uses its authored order; everything else rolls.
     const order = tutorial ? [...WAVE_TUTORIAL_ORDER] : this.rollWaveOrder(slotCount, eliteSlots);
-    const intermissionSeconds = short ? WAVE_SHORT_INTERMISSION_SECONDS : WAVE_INTERMISSION_SECONDS;
+    const intermissionSeconds = short
+      ? WAVE_SHORT_INTERMISSION_SECONDS
+      : medium
+        ? WAVE_MEDIUM_INTERMISSION_SECONDS
+        : WAVE_INTERMISSION_SECONDS;
     // Everything the intermissions don't eat is combat time, split by weight. The floor
     // keeps a pathologically short round from producing zero-second waves.
     const combatBudget = Math.max(
@@ -1808,6 +1950,10 @@ export class GameRuntime {
       const modifierId = index === 0 || tutorial
         ? "calm"
         : WAVE_MODIFIER_LIBRARY[Math.floor(Math.random() * WAVE_MODIFIER_LIBRARY.length)].id;
+      // 挑战战不留平静波：每一波（含第 1 波）都叠加两个不同的非平静词条。
+      const modifierIds = this.session?.challenge && !tutorial
+        ? pickRandom(WAVE_MODIFIER_LIBRARY.filter((modifier) => modifier.id !== "calm"), CHALLENGE_MODIFIER_COUNT).map((modifier) => modifier.id)
+        : [modifierId];
       // Hunt count ramps in slot order. Because the hunt slots are assigned before the
       // random draw, this ramp is identical every run regardless of what else is rolled.
       let eliteGoal = type.eliteGoal || 0;
@@ -1817,7 +1963,7 @@ export class GameRuntime {
       }
       return {
         typeId,
-        modifierId,
+        modifierIds,
         duration: Math.round((combatBudget * (type.durationWeight || 1)) / totalWeight),
         intermissionSeconds,
         eliteGoal,
@@ -1836,7 +1982,7 @@ export class GameRuntime {
   }
 
   getCurrentWaveModifier() {
-    return getWaveModifierDefinition(this.session?.waveModifierId);
+    return combineWaveModifiers(this.session?.waveModifierIds);
   }
 
   startWave(waveNumber) {
@@ -1846,13 +1992,13 @@ export class GameRuntime {
     }
     const waveCount = this.getWaveCount();
     const index = clamp(waveNumber, 1, waveCount);
-    const entry = session.wavePlan[index - 1] || { typeId: "cull", modifierId: "calm" };
+    const entry = session.wavePlan[index - 1] || { typeId: "cull", modifierIds: ["calm"] };
     const type = getWaveTypeDefinition(entry.typeId);
-    const modifier = getWaveModifierDefinition(entry.modifierId);
+    const modifier = combineWaveModifiers(entry.modifierIds);
 
     session.waveIndex = index;
     session.waveTypeId = type.id;
-    session.waveModifierId = modifier.id;
+    session.waveModifierIds = [...(entry.modifierIds || ["calm"])];
     session.wavePhase = "combat";
     session.waveTimer = entry.duration || 150;
     session.waveKillBaseline = session.kills;
@@ -2003,9 +2149,9 @@ export class GameRuntime {
     this.awardDewCoins(payout, `波次结算 +${payout} 露金`);
 
     if (session.waveIndex >= this.getWaveCount()) {
-      // Final wave over: wipe the field and bring in the boss.
+      // Final wave over: wipe the field and bring in the finale (boss or elite leaders).
       this.clearBattlefieldForBreak();
-      this.spawnBoss();
+      this.startFinale();
       return;
     }
 
@@ -2042,7 +2188,7 @@ export class GameRuntime {
 
     const nextEntry = session.wavePlan[session.waveIndex] || null;
     const nextType = nextEntry ? getWaveTypeDefinition(nextEntry.typeId) : null;
-    const nextModifier = nextEntry ? getWaveModifierDefinition(nextEntry.modifierId) : null;
+    const nextModifier = nextEntry ? combineWaveModifiers(nextEntry.modifierIds) : null;
     this.callbacks.onSessionLabel?.(
       "波间休整",
       nextType
@@ -2102,7 +2248,7 @@ export class GameRuntime {
     // Sample without replacement so one visit never shows the same item twice.
     const pool = [...WAVE_SHOP_LIBRARY];
     const offers = [];
-    const count = Math.min(WAVE_SHOP_OFFER_COUNT, pool.length);
+    const count = Math.min(this.getShopOfferCount(), pool.length);
     for (let index = 0; index < count; index += 1) {
       const pick = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
       offers.push({ key: `shop-${index}-${pick.id}`, itemId: pick.id, purchased: false });
@@ -2124,6 +2270,9 @@ export class GameRuntime {
     }
 
     session.intermissionShopTaken = true;
+    if (session.aura) {
+      session.aura.shopFreeRefreshUsed = false;
+    }
     this.waveShopOffers = this.buildWaveShopOffers();
     this.state = "shop";
     this.emitWaveShop();
@@ -2138,10 +2287,11 @@ export class GameRuntime {
     if (!session) {
       return;
     }
+    const refreshCost = this.getShopRefreshCost();
     this.callbacks.onWaveShop?.({
       dewCoins: session.dewCoins,
-      refreshCost: WAVE_SHOP_REFRESH_COST,
-      canRefresh: session.dewCoins >= WAVE_SHOP_REFRESH_COST,
+      refreshCost,
+      canRefresh: session.dewCoins >= refreshCost,
       offers: this.waveShopOffers.map((offer) => {
         const item = getWaveShopItem(offer.itemId);
         return {
@@ -2183,11 +2333,15 @@ export class GameRuntime {
 
   refreshWaveShop() {
     const session = this.session;
-    if (this.state !== "shop" || !session || session.dewCoins < WAVE_SHOP_REFRESH_COST) {
+    const refreshCost = this.getShopRefreshCost();
+    if (this.state !== "shop" || !session || session.dewCoins < refreshCost) {
       return false;
     }
-    session.dewCoins -= WAVE_SHOP_REFRESH_COST;
-    session.dewCoinsSpent += WAVE_SHOP_REFRESH_COST;
+    session.dewCoins -= refreshCost;
+    session.dewCoinsSpent += refreshCost;
+    if (session.aura && refreshCost === 0) {
+      session.aura.shopFreeRefreshUsed = true;
+    }
     this.waveShopOffers = this.buildWaveShopOffers();
     this.emitWaveShop();
     this.emitHud();
@@ -2218,7 +2372,7 @@ export class GameRuntime {
       return "";
     }
     if (session.bossSpawned) {
-      return "Boss 战";
+      return this.getFinaleLabel();
     }
     if (session.wavePhase === "intermission") {
       return `休整 ${Math.max(0, Math.ceil(session.intermissionTimer))}s`;
@@ -3523,6 +3677,55 @@ export class GameRuntime {
     return null;
   }
 
+  startFinale() {
+    if (this.session.finale === "leader") {
+      this.spawnFinaleLeaders();
+      return;
+    }
+    this.spawnBoss();
+  }
+
+  getFinaleLeaderCount() {
+    if (this.session?.mode === "tutorial") {
+      return 1;
+    }
+    return FINALE_LEADER_BASE_COUNT + Math.floor((this.session?.difficultyLevel || 1) / 4);
+  }
+
+  // 精英首领：强化版庭域精英，全部击败即胜利。教学关只来一只、生命打折。
+  spawnFinaleLeaders() {
+    const count = this.getFinaleLeaderCount();
+    const healthScale = this.session.mode === "tutorial" ? FINALE_LEADER_TUTORIAL_HEALTH_SCALE : FINALE_LEADER_HEALTH_SCALE;
+    const definition = {
+      ...ELITE_MONSTER_DEFINITION,
+      name: `${ELITE_MONSTER_DEFINITION.name}·首领`,
+      health: Math.round(ELITE_MONSTER_DEFINITION.health * healthScale),
+      radius: ELITE_MONSTER_DEFINITION.radius + FINALE_LEADER_RADIUS_BONUS,
+    };
+    this.session.bossSpawned = true;
+    this.session.finaleLeadersRemaining = count;
+    for (let index = 0; index < count; index += 1) {
+      const leader = this.createEnemy(definition);
+      leader.finaleLeader = true;
+      this.enemies.push(leader);
+      this.stripSoul(leader);
+    }
+    this.session.discoveries.monsters.add(ELITE_MONSTER_DEFINITION.id);
+    this.callbacks.onToast?.(`${definition.name} ×${count} 出现`);
+    this.callbacks.onSessionLabel?.(this.getFinaleLabel(), this.getFinaleObjective());
+  }
+
+  getFinaleLabel() {
+    if (this.session?.finale === "leader") {
+      return `首领战 剩余 ${this.session.finaleLeadersRemaining}`;
+    }
+    return "Boss 战";
+  }
+
+  getFinaleObjective() {
+    return this.session?.finale === "leader" ? "击败全部精英首领即可获胜" : "击败最终 Boss 即可获胜";
+  }
+
   spawnBoss() {
     const definition = getMonsterDefinition(this.session.bossId) || getBossDefinitionForDifficulty(this.session.difficultyLevel);
     this.session.bossSpawned = true;
@@ -3601,7 +3804,361 @@ export class GameRuntime {
     };
   }
 
+  getLandscapeAuraStrength(landscapeId) {
+    return this.session?.landscapeAuras?.[landscapeId] || 0;
+  }
+
+  // 日晷花坛「正午」：定时吸取全图经验，并在短时间内加快技能冷却。
+  updateLandscapeAuras(delta) {
+    const session = this.session;
+    if (!session.aura) {
+      session.aura = createLandscapeAuraState();
+    }
+    const aura = session.aura;
+    const strength = (landscapeId) => this.getLandscapeAuraStrength(landscapeId);
+
+    for (const effect of this.skillEffects) {
+      if (effect.followPlayer) {
+        effect.x = this.player.x;
+        effect.y = this.player.y;
+      }
+    }
+
+    if (strength("sunDial") > 0) {
+      session.noonActiveTimer = Math.max(0, session.noonActiveTimer - delta);
+      session.noonTimer -= delta;
+      if (session.noonTimer <= 0) {
+        session.noonTimer += SUNDIAL_NOON_INTERVAL;
+        session.noonActiveTimer = SUNDIAL_NOON_DURATION;
+        this.pullAllExpPickups();
+        this.callbacks.onToast?.("日晷花坛 · 正午");
+      }
+    }
+
+    if (aura.decoy) {
+      aura.decoy.timer -= delta;
+      if (aura.decoy.timer <= 0) {
+        aura.decoy = null;
+      }
+    }
+
+    if (strength("windArch") > 0) {
+      aura.gustTimer -= delta;
+      if (aura.gustTimer <= 0) {
+        aura.gustTimer += WIND_GUST_INTERVAL;
+        this.triggerWindGust(strength("windArch"));
+      }
+    }
+
+    if (strength("moonBridge") > 0) {
+      aura.nightActiveTimer = Math.max(0, aura.nightActiveTimer - delta);
+      aura.nightTimer -= delta;
+      if (aura.nightTimer <= 0) {
+        aura.nightTimer += MOON_NIGHT_INTERVAL;
+        aura.nightActiveTimer = MOON_NIGHT_DURATION;
+        this.callbacks.onToast?.("月桥石径 · 入夜");
+        this.spawnAuraEffect("zone", this.player.x, this.player.y, 460, MOON_NIGHT_DURATION, "#5b67c9", "#aab3ff", true);
+      }
+    }
+
+    if (strength("fernMaze") > 0) {
+      aura.confuseTimer -= delta;
+      if (aura.confuseTimer <= 0) {
+        aura.confuseTimer += FERN_CONFUSE_INTERVAL;
+        this.triggerFernConfusion(strength("fernMaze"));
+      }
+    }
+
+    if (strength("amberGazebo") > 0) {
+      aura.amberTimer -= delta;
+      if (aura.amberTimer <= 0) {
+        aura.amberTimer += AMBER_SEAL_INTERVAL;
+        this.triggerAmberSeal(strength("amberGazebo"));
+      }
+    }
+
+    if (strength("sporeTower") > 0) {
+      aura.rainTimer -= delta;
+      if (aura.rainTimer <= 0) {
+        aura.rainTimer += SPORE_RAIN_INTERVAL;
+        aura.rainActiveTimer = SPORE_RAIN_DURATION;
+        aura.rainTickTimer = 0;
+        this.callbacks.onToast?.("孢风塔 · 孢雨");
+        this.spawnAuraEffect("zone", this.player.x, this.player.y, 520, SPORE_RAIN_DURATION, "#a7c46a", "#d6ec9e", true);
+      }
+      if (aura.rainActiveTimer > 0) {
+        aura.rainActiveTimer = Math.max(0, aura.rainActiveTimer - delta);
+        aura.rainTickTimer -= delta;
+        if (aura.rainTickTimer <= 0) {
+          aura.rainTickTimer += SPORE_RAIN_TICK;
+          this.applySporeRain(strength("sporeTower"));
+        }
+      }
+    }
+
+    aura.ivyWallTimer = Math.max(0, aura.ivyWallTimer - delta);
+
+    if (strength("starWell") > 0) {
+      aura.meteorTimer -= delta;
+      if (aura.meteorTimer <= 0) {
+        aura.meteorTimer += STAR_METEOR_INTERVAL;
+        this.triggerStarMeteor(strength("starWell"));
+      }
+    }
+
+    if (aura.blooms.length > 0) {
+      const ready = [];
+      aura.blooms = aura.blooms.filter((bloom) => {
+        bloom.timer -= delta;
+        if (bloom.timer <= 0) {
+          ready.push(bloom);
+          return false;
+        }
+        return true;
+      });
+      for (const bloom of ready) {
+        this.damageEnemiesInRadius(bloom.x, bloom.y, POLLEN_BLOOM_RADIUS, bloom.damage, "pollinatorGate");
+        this.spawnAuraEffect("ring", bloom.x, bloom.y, POLLEN_BLOOM_RADIUS, 0.4, "#ffd36b", "#fff6c9");
+      }
+    }
+
+    if (aura.crystals.length > 0) {
+      aura.crystals = aura.crystals.filter((crystal) => {
+        crystal.timer -= delta;
+        if (crystal.timer <= 0) {
+          return false;
+        }
+        if (circleDistance(crystal, this.player) <= CRYSTAL_PICKUP_RADIUS + this.player.radius) {
+          this.collectCrystal(crystal, strength("crystalTerrace"));
+          return false;
+        }
+        return true;
+      });
+    }
+  }
+
+  // 景观光环的通用视觉：ring 为一次性扩散环，orb 为持续存在的光点。
+  spawnAuraEffect(shape, x, y, radius, duration, color, accent, followPlayer = false) {
+    const id = crypto.randomUUID();
+    this.spawnSkillEffect({ id, kind: "landscapeAura", shape, x, y, radius, duration, color, accent, followPlayer });
+    return id;
+  }
+
+  damageEnemiesInRadius(x, y, radius, damage, source) {
+    for (const enemy of this.enemies) {
+      if (enemy.isSoul || enemy.health <= 0) {
+        continue;
+      }
+      if (Math.hypot(enemy.x - x, enemy.y - y) <= radius + enemy.radius) {
+        this.damageEnemy(enemy, damage, source);
+      }
+    }
+  }
+
+  // 镜露池「倒影」：闪现起点留下倒影，引力半径随光环强度增大。
+  spawnMirrorDecoy(x, y) {
+    const strength = this.getLandscapeAuraStrength("glassPond");
+    if (strength <= 0 || !this.session?.aura) {
+      return;
+    }
+    const radius = MIRROR_DECOY_BASE_RADIUS + MIRROR_DECOY_RADIUS_PER_STRENGTH * strength;
+    this.session.aura.decoy = { x, y, radius, timer: MIRROR_DECOY_DURATION };
+    this.spawnAuraEffect("orb", x, y, 26, MIRROR_DECOY_DURATION, "#9fe3ff", "#f2fbff");
+  }
+
+  // 害虫的追击目标：倒影存在时，范围内的非 Boss 害虫转去追倒影。
+  getEnemyChaseTarget(enemy) {
+    const decoy = this.session?.aura?.decoy;
+    if (decoy && !enemy.boss && Math.hypot(enemy.x - decoy.x, enemy.y - decoy.y) <= decoy.radius) {
+      return decoy;
+    }
+    return this.player;
+  }
+
+  // 风拱廊「穿堂风」：沿随机方向把非 Boss 害虫推开一段并减速。
+  triggerWindGust(strength) {
+    const angle = Math.random() * Math.PI * 2;
+    const push = WIND_GUST_PUSH * strength;
+    for (const enemy of this.enemies) {
+      if (enemy.boss || enemy.isSoul || enemy.nest) {
+        continue;
+      }
+      enemy.x = clamp(enemy.x + Math.cos(angle) * push, enemy.radius, ARENA.width - enemy.radius);
+      enemy.y = clamp(enemy.y + Math.sin(angle) * push, enemy.radius, ARENA.height - enemy.radius);
+      enemy.slowTimer = Math.max(enemy.slowTimer || 0, WIND_GUST_SLOW * strength);
+    }
+    this.callbacks.onToast?.("风拱廊 · 穿堂风");
+    this.spawnAuraEffect("ring", this.player.x, this.player.y, 520, 0.6, "#b8f0dc", "#f2fff9");
+  }
+
+  // 月相期间害虫的移速倍率。
+  getEnemyAuraSpeedScale() {
+    if ((this.session?.aura?.nightActiveTimer || 0) <= 0) {
+      return 1;
+    }
+    return 1 - MOON_NIGHT_ENEMY_SLOW * this.getLandscapeAuraStrength("moonBridge");
+  }
+
+  // 月相期间的额外暴击率。
+  getAuraCritBonus() {
+    if ((this.session?.aura?.nightActiveTimer || 0) <= 0) {
+      return 0;
+    }
+    return MOON_NIGHT_CRIT_BONUS * this.getLandscapeAuraStrength("moonBridge");
+  }
+
+  // 蕨影迷宫「迷途」：身边的非 Boss 害虫按几率原地打转。
+  triggerFernConfusion(strength) {
+    const chance = FERN_CONFUSE_CHANCE * strength;
+    for (const enemy of this.enemies) {
+      if (enemy.boss || enemy.isSoul || enemy.nest) {
+        continue;
+      }
+      if (circleDistance(enemy, this.player) <= FERN_CONFUSE_RADIUS && Math.random() < chance) {
+        enemy.confuseTimer = FERN_CONFUSE_DURATION;
+        enemy.confuseAngle = Math.random() * Math.PI * 2;
+      }
+    }
+  }
+
+  // 琥珀凉亭「封存」：清掉身边的敌方弹幕。
+  triggerAmberSeal(strength) {
+    const radius = AMBER_SEAL_BASE_RADIUS + AMBER_SEAL_RADIUS_PER_STRENGTH * strength;
+    const before = this.enemyProjectiles.length;
+    this.enemyProjectiles = this.enemyProjectiles.filter(
+      (projectile) => Math.hypot(projectile.x - this.player.x, projectile.y - this.player.y) > radius,
+    );
+    if (before > this.enemyProjectiles.length) {
+      this.callbacks.onToast?.("琥珀凉亭 · 封存");
+    }
+    this.spawnAuraEffect("ring", this.player.x, this.player.y, radius, 0.7, "#f1b86b", "#ffe9c4");
+  }
+
+  // 孢风塔「孢雨」：每跳给全场害虫叠 1 层孢毒。
+  applySporeRain(strength) {
+    const level = this.session?.difficultyLevel || 1;
+    const tickDamage = (SPORE_RAIN_DAMAGE_BASE + SPORE_RAIN_DAMAGE_PER_LEVEL * level) * strength;
+    for (const enemy of this.enemies) {
+      if (!enemy.isSoul && enemy.health > 0) {
+        this.applySporePoison(enemy, 1, tickDamage);
+      }
+    }
+  }
+
+  // 常春门「守门」：受伤后生命低于阈值时长出藤墙，一局有限次数。
+  tryRaiseIvyWall() {
+    const strength = this.getLandscapeAuraStrength("ivyGate");
+    const aura = this.session?.aura;
+    if (strength <= 0 || !aura || aura.ivyCharges <= 0 || aura.ivyWallTimer > 0) {
+      return;
+    }
+    if (this.player.health > this.player.maxHealth * IVY_WALL_THRESHOLD) {
+      return;
+    }
+    aura.ivyCharges -= 1;
+    aura.ivyWallTimer = IVY_WALL_DURATION * strength;
+    this.callbacks.onToast?.("常春门 · 守门");
+    this.spawnAuraEffect("zone", this.player.x, this.player.y, IVY_WALL_RADIUS, aura.ivyWallTimer, "#7fcf6a", "#4f9a3f", true);
+  }
+
+  isIvyWallUp() {
+    return (this.session?.aura?.ivyWallTimer || 0) > 0;
+  }
+
+  // 藤墙期间把靠近的非 Boss 害虫推回墙外。
+  pushEnemyOutOfIvyWall(enemy) {
+    if (enemy.boss) {
+      return;
+    }
+    const dx = enemy.x - this.player.x;
+    const dy = enemy.y - this.player.y;
+    const distance = Math.hypot(dx, dy) || 1;
+    const limit = IVY_WALL_RADIUS + enemy.radius;
+    if (distance < limit) {
+      enemy.x = this.player.x + (dx / distance) * limit;
+      enemy.y = this.player.y + (dy / distance) * limit;
+    }
+  }
+
+  // 星泉井「流星」：砸向害虫最密集的位置。
+  triggerStarMeteor(strength) {
+    const candidates = this.enemies.filter((enemy) => !enemy.isSoul && enemy.health > 0);
+    if (candidates.length === 0) {
+      return;
+    }
+    let best = candidates[0];
+    let bestCount = -1;
+    for (const candidate of candidates.slice(0, 60)) {
+      const count = candidates.filter((other) => Math.hypot(other.x - candidate.x, other.y - candidate.y) <= STAR_METEOR_RADIUS).length;
+      if (count > bestCount) {
+        bestCount = count;
+        best = candidate;
+      }
+    }
+    const damage = (STAR_METEOR_DAMAGE_BASE + STAR_METEOR_DAMAGE_PER_LEVEL * (this.session?.level || 1)) * strength;
+    const x = best.x;
+    const y = best.y;
+    this.damageEnemiesInRadius(x, y, STAR_METEOR_RADIUS, damage, "starWell");
+    this.spawnAuraEffect("ring", x, y, STAR_METEOR_RADIUS, 0.5, "#9fc8ff", "#ffffff");
+    this.addScreenShake(6);
+  }
+
+  // 苔光实验台「采样」：波间商店的上架数与刷新价。
+  getShopOfferCount() {
+    return WAVE_SHOP_OFFER_COUNT + (this.getLandscapeAuraStrength("mossLab") >= MOSS_LAB_EXTRA_OFFER_STRENGTH ? 1 : 0);
+  }
+
+  getShopRefreshCost() {
+    const strength = this.getLandscapeAuraStrength("mossLab");
+    if (strength >= MOSS_LAB_FREE_REFRESH_STRENGTH && !this.session?.aura?.shopFreeRefreshUsed) {
+      return 0;
+    }
+    return strength > 0 ? WAVE_SHOP_REFRESH_COST - 1 : WAVE_SHOP_REFRESH_COST;
+  }
+
+  // 授粉回廊「授粉」：拾取经验时按几率在原地种下一朵会炸开的花。
+  tryPollinate(x, y) {
+    const strength = this.getLandscapeAuraStrength("pollinatorGate");
+    const aura = this.session?.aura;
+    if (strength <= 0 || !aura || Math.random() >= POLLEN_BLOOM_CHANCE * strength) {
+      return;
+    }
+    const damage = POLLEN_BLOOM_DAMAGE_BASE + POLLEN_BLOOM_DAMAGE_PER_LEVEL * (this.session?.level || 1);
+    aura.blooms.push({ x, y, timer: POLLEN_BLOOM_DELAY, damage });
+    this.spawnAuraEffect("orb", x, y, 14, POLLEN_BLOOM_DELAY, "#ffd36b", "#fff6c9");
+  }
+
+  // 晶露露台「凝晶」：累计击杀到一定数量后，在击杀处结出一颗晶露。
+  countCrystalKill(enemy) {
+    const aura = this.session?.aura;
+    if (this.getLandscapeAuraStrength("crystalTerrace") <= 0 || !aura) {
+      return;
+    }
+    aura.killsSinceCrystal += 1;
+    if (aura.killsSinceCrystal >= CRYSTAL_KILLS_PER_DROP) {
+      aura.killsSinceCrystal = 0;
+      const effectId = this.spawnAuraEffect("orb", enemy.x, enemy.y, 18, CRYSTAL_LIFETIME, "#9df0ff", "#ffffff");
+      aura.crystals.push({ x: enemy.x, y: enemy.y, radius: 14, timer: CRYSTAL_LIFETIME, effectId });
+    }
+  }
+
+  collectCrystal(crystal, strength) {
+    this.player.health = Math.min(this.player.maxHealth, this.player.health + this.player.maxHealth * CRYSTAL_HEAL_RATIO * strength);
+    this.player.invulnerableFor = Math.max(this.player.invulnerableFor, CRYSTAL_SHIELD_SECONDS * strength);
+    this.skillEffects = this.skillEffects.filter((effect) => effect.id !== crystal.effectId);
+    this.callbacks.onToast?.("晶露露台 · 凝晶");
+  }
+
+  // 技能冷却的流逝倍率：正午期间按日晷光环强度加快。
+  getCooldownTickScale() {
+    if ((this.session?.noonActiveTimer || 0) <= 0) {
+      return 1;
+    }
+    return 1 + SUNDIAL_NOON_MAX_HASTE * this.getLandscapeAuraStrength("sunDial");
+  }
+
   updateSkillCooldowns(delta) {
+    const tickDelta = delta * this.getCooldownTickScale();
     for (const [skillId, state] of Object.entries(this.skillStates)) {
       const definition = getSkillDefinition(skillId);
       if (!definition) {
@@ -3611,7 +4168,7 @@ export class GameRuntime {
       const stats = definition.statsByLevel[state.level - 1];
       if (skillId !== "petalOrbit" && skillId !== "thunderSprite") {
         const effectiveStats = this.getEffectiveSkillStats(skillId, state, stats);
-        state.cooldown -= delta;
+        state.cooldown -= tickDelta;
         if (state.cooldown > 0) {
           continue;
         }
@@ -7740,11 +8297,18 @@ export class GameRuntime {
         continue;
       }
 
-      const direction = this.getDirectionVector(this.player.x - enemy.x, this.player.y - enemy.y);
+      const chaseTarget = this.getEnemyChaseTarget(enemy);
+      let direction = this.getDirectionVector(chaseTarget.x - enemy.x, chaseTarget.y - enemy.y);
+      // 蕨影迷宫「迷途」：打转期间不追击，沿着缓慢转动的方向游走。
+      if (enemy.confuseTimer > 0) {
+        enemy.confuseTimer = Math.max(0, enemy.confuseTimer - delta);
+        enemy.confuseAngle = (enemy.confuseAngle || 0) + delta * 4;
+        direction = { x: Math.cos(enemy.confuseAngle), y: Math.sin(enemy.confuseAngle) };
+      }
       // 时间折叠 also drags on movement, which is the only action economy an elite has,
       // and grip (钟域 dial / 蜜沼) removes a flat fraction on top of that.
       const grip = enemy.gripTimer > 0 ? enemy.gripSlow || 0 : 0;
-      const slowFactor = ((enemy.slowTimer > 0 ? 0.68 : 1) / this.getTimeFoldStretch(enemy)) * (1 - grip);
+      const slowFactor = ((enemy.slowTimer > 0 ? 0.68 : 1) / this.getTimeFoldStretch(enemy)) * (1 - grip) * this.getEnemyAuraSpeedScale();
       enemy.slowTimer = Math.max(0, enemy.slowTimer - delta);
       enemy.contactCooldown = Math.max(0, enemy.contactCooldown - delta);
       if (enemy.boss) {
@@ -7764,8 +8328,12 @@ export class GameRuntime {
       if (this.specialState.frostBudZone) {
         this.pushEnemyOutOfFrostBud(enemy, this.specialState.frostBudZone);
       }
+      const ivyWallUp = this.isIvyWallUp();
+      if (ivyWallUp) {
+        this.pushEnemyOutOfIvyWall(enemy);
+      }
 
-      if (circleDistance(enemy, this.player) <= enemy.radius + this.player.radius && enemy.contactCooldown <= 0) {
+      if (!ivyWallUp && circleDistance(enemy, this.player) <= enemy.radius + this.player.radius && enemy.contactCooldown <= 0) {
         enemy.contactCooldown = 0.85;
         this.damagePlayer(enemy.contactDamage || enemy.damage);
       }
@@ -8867,6 +9435,7 @@ export class GameRuntime {
     }
 
     this.session.kills += 1;
+    this.countCrystalKill(enemy);
     this.pickups.push({
       x: enemy.x,
       y: enemy.y,
@@ -8929,7 +9498,10 @@ export class GameRuntime {
       // Hunt waves end as soon as every marked elite is down.
       this.session.waveEliteKills = (this.session.waveEliteKills || 0) + 1;
       this.awardDewCoins(5);
-      this.queueSpecialBoonChoice();
+      // 精英首领是收尾目标，不再额外弹特殊增益，避免与胜利结算同时弹窗。
+      if (!enemy.finaleLeader) {
+        this.queueSpecialBoonChoice();
+      }
     }
 
     if (enemy.nest) {
@@ -8991,6 +9563,15 @@ export class GameRuntime {
     if (enemy.boss) {
       this.finishRun(true, false);
     }
+
+    if (enemy.finaleLeader) {
+      this.session.finaleLeadersRemaining = Math.max(0, this.session.finaleLeadersRemaining - 1);
+      if (this.session.finaleLeadersRemaining === 0) {
+        this.finishRun(true, false);
+      } else {
+        this.callbacks.onSessionLabel?.(this.getFinaleLabel(), this.getFinaleObjective());
+      }
+    }
   }
 
   updatePickups(delta) {
@@ -9000,6 +9581,7 @@ export class GameRuntime {
       pickup.spin += delta * (pickup.vacuuming ? 9.6 : 3.8);
       if (distance < 22) {
         this.gainExp(pickup.value);
+        this.tryPollinate(pickup.x, pickup.y);
         continue;
       }
 
@@ -9141,7 +9723,7 @@ export class GameRuntime {
     // mis-attributed the result (a projectile can land seconds later) and made piercing
     // shots crit all-or-nothing. 杀心 grants +100% crit chance and +100% crit damage.
     const killingIntentActive = this.specialState.killingIntentFor > 0;
-    const critChance = (this.player.critChance || 0) + (killingIntentActive ? 1 : 0);
+    const critChance = (this.player.critChance || 0) + (killingIntentActive ? 1 : 0) + this.getAuraCritBonus();
     const critDamage = (this.player.critDamage || 1.5) + (killingIntentActive ? 1 : 0);
     const crit = Math.random() < critChance;
     let finalDamage = crit ? damage * critDamage : damage;
@@ -9426,6 +10008,7 @@ export class GameRuntime {
       this.finishRun(false, false);
     } else {
       this.audio?.playPlayerHurt();
+      this.tryRaiseIvyWall();
     }
   }
 

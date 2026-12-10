@@ -7,46 +7,58 @@ import {
   getExclusiveDefinition,
   getSkillDefinition,
   getSkillForExclusive,
+  getSpecialBoonDefinition,
   getTalentDescription,
   getTalentValueText,
   getTalentCost,
 } from "./data.js";
 import {
   BLESSING_LIBRARY,
+  BRANCH_TYPE_LABELS,
   GARDEN_REGIONS,
   INNATE_SKILL_IDS,
   LANDSCAPE_LIBRARY,
   MAX_SKILL_SLOTS,
+  MAX_STARS_PER_REGION,
+  NODE_KIND_LABELS,
   PROTAGONIST_BLESSING_ID,
+  TRUNK_LENGTH,
   WAR_DIFFICULTIES,
   getBlessingDefinition,
   getBlessingEquippableSkillIds,
   getBlessingSkillIds,
+  getLandscapeAuras,
   getLandscapeDefinition,
+  getLandscapeHomeRegion,
   getNextResonanceThreshold,
   getRegionDefinition,
   getResonanceTier,
   getResonanceTiers,
   getSkillSlotCost,
+  getStarEnergyReward,
   getWarDifficulty,
-  isRegionAdjacentToLiberated,
+  isRegionReachable,
 } from "./garden-data.js";
 import { GameRuntime } from "./game.js";
 import {
   applyRunResult,
+  awardRegionStar,
   expandSkillSlots,
+  getAllowedBoonIds,
   getGrantedSkillIds,
   getPendingDeepCount,
+  getRegionStarCount,
   getResonanceGains,
+  getTotalStarCount,
   grantBlessing,
   isBlessingGranted,
+  liberateRegion,
   loadProgress,
   purchaseExclusiveUnlock,
   purchaseTalent,
   saveProgress,
   setExclusiveEnabled,
   setLoadoutSkills,
-  unlockRegionReward,
   updateSettings,
   updateWorldState,
 } from "./storage.js";
@@ -71,168 +83,59 @@ const STATUS_LABELS = {
   ended: "已结束",
 };
 
-const REGION_MAP_COLUMNS = 6;
-const REGION_MAP_ROWS = Math.ceil(GARDEN_REGIONS.length / REGION_MAP_COLUMNS);
-const REGION_MAP_VIEWBOX_WIDTH = 860;
-const REGION_MAP_VIEWBOX_HEIGHT = 700;
-const REGION_VERTEX_ROW_X_SWAY = [-24, 18, -14, 26, -18, 12, -22];
-const REGION_VERTEX_COLUMN_X_SWAY = [-30, 4, 22, -18, 14, -8, 26];
-const REGION_VERTEX_ROW_Y_SWAY = [-34, 10, -16, 16, -10, 14, 30];
-const REGION_VERTEX_COLUMN_Y_SWAY = [0, -18, 12, -10, 18, -14, 8];
+// 战役地图：主干横向展开，分支在挂载点上下交替伸出。坐标即 SVG 像素，地图可横向滚动。
+const MAP_PADDING_X = 90;
+const MAP_TRUNK_SPACING = 124;
+const MAP_TRUNK_Y = 330;
+const MAP_TRUNK_SWAY = 34;
+const MAP_BRANCH_STEP_OFFSET = [0, 122, 236];
+const MAP_BRANCH_STEP_SHIFT = 22;
+const MAP_HEIGHT = 660;
+const MAP_WIDTH = MAP_PADDING_X * 2 + (TRUNK_LENGTH - 1) * MAP_TRUNK_SPACING;
+const MAP_NODE_RADIUS = { trunk: 21, trunkBoss: 29, branch: 18 };
+const BRANCH_GLYPHS = { skill: "技", landscape: "景", boon: "益" };
 
-function getMapSway(values, index) {
-  return values[index % values.length];
-}
-
-function getRegionMapVertex(row, column) {
-  const xBase = 108 + column * 102 + getMapSway(REGION_VERTEX_ROW_X_SWAY, row) + getMapSway(REGION_VERTEX_COLUMN_X_SWAY, column);
-  const yBase = 96 + row * 80 + getMapSway(REGION_VERTEX_ROW_Y_SWAY, row) + getMapSway(REGION_VERTEX_COLUMN_Y_SWAY, column);
-  let x = xBase + ((((row + 1) * 17 + (column + 3) * 13) % 7) - 3) * 5;
-  let y = yBase + ((((row + 2) * 11 + (column + 1) * 19) % 7) - 3) * 4;
-
-  if (column === 0) {
-    x -= 42 + row * 4;
-  }
-
-  if (column === REGION_MAP_COLUMNS) {
-    x += 28 + (REGION_MAP_ROWS - row) * 5;
-  }
-
-  if (row === 0) {
-    y -= 30 + Math.abs(column - REGION_MAP_COLUMNS / 2) * 7;
-  }
-
-  if (row === REGION_MAP_ROWS) {
-    y += 34 + Math.abs(column - REGION_MAP_COLUMNS / 2) * 6;
-  }
-
-  if (row === 0 && column >= 4) {
-    y += 14;
-  }
-
-  if (row === REGION_MAP_ROWS && column <= 1) {
-    y -= 12;
-  }
-
-  if (column === 0 && row >= 4) {
-    x += 14;
-  }
-
-  if (column === REGION_MAP_COLUMNS && row <= 1) {
-    x -= 12;
-  }
-
-  return { x, y };
-}
-
-const REGION_MAP_VERTICES = Array.from({ length: REGION_MAP_ROWS + 1 }, (_, row) =>
-  Array.from({ length: REGION_MAP_COLUMNS + 1 }, (_, column) => getRegionMapVertex(row, column)),
-);
-
-function getHorizontalEdgePoint(row, column) {
-  const start = REGION_MAP_VERTICES[row][column];
-  const end = REGION_MAP_VERTICES[row][column + 1];
-  const bend = ((((row + 1) * 13) + ((column + 2) * 17)) % 5 - 2) * 5;
-  return {
-    x: (start.x + end.x) / 2,
-    y: (start.y + end.y) / 2 + bend,
-  };
-}
-
-function getVerticalEdgePoint(row, column) {
-  const start = REGION_MAP_VERTICES[row][column];
-  const end = REGION_MAP_VERTICES[row + 1][column];
-  const bend = ((((row + 3) * 19) + ((column + 1) * 11)) % 5 - 2) * 5;
-  return {
-    x: (start.x + end.x) / 2 + bend,
-    y: (start.y + end.y) / 2,
-  };
-}
-
-function formatMapPoint(point) {
-  return `${point.x.toFixed(1)} ${point.y.toFixed(1)}`;
-}
-
-function buildCurvedPath(start, segments, close = true) {
-  let path = `M ${formatMapPoint(start)}`;
-
-  for (const [control, end] of segments) {
-    path += ` Q ${formatMapPoint(control)} ${formatMapPoint(end)}`;
-  }
-
-  if (close) {
-    path += " Z";
-  }
-
-  return path;
-}
-
-function getRegionCellGeometry(index) {
-  const row = Math.floor(index / REGION_MAP_COLUMNS);
-  const column = index % REGION_MAP_COLUMNS;
-  const topLeft = REGION_MAP_VERTICES[row][column];
-  const topRight = REGION_MAP_VERTICES[row][column + 1];
-  const bottomRight = REGION_MAP_VERTICES[row + 1][column + 1];
-  const bottomLeft = REGION_MAP_VERTICES[row + 1][column];
-  return {
-    path: buildCurvedPath(topLeft, [
-      [getHorizontalEdgePoint(row, column), topRight],
-      [getVerticalEdgePoint(row, column + 1), bottomRight],
-      [getHorizontalEdgePoint(row + 1, column), bottomLeft],
-      [getVerticalEdgePoint(row, column), topLeft],
-    ]),
-    labelX: (topLeft.x + topRight.x + bottomRight.x + bottomLeft.x) / 4,
-    labelY: (topLeft.y + topRight.y + bottomRight.y + bottomLeft.y) / 4 + 5,
-  };
-}
-
-function getRegionMapOutlinePath() {
-  const start = REGION_MAP_VERTICES[0][0];
-  const segments = [];
-
-  for (let column = 0; column < REGION_MAP_COLUMNS; column += 1) {
-    segments.push([getHorizontalEdgePoint(0, column), REGION_MAP_VERTICES[0][column + 1]]);
-  }
-
-  for (let row = 0; row < REGION_MAP_ROWS; row += 1) {
-    segments.push([getVerticalEdgePoint(row, REGION_MAP_COLUMNS), REGION_MAP_VERTICES[row + 1][REGION_MAP_COLUMNS]]);
-  }
-
-  for (let column = REGION_MAP_COLUMNS - 1; column >= 0; column -= 1) {
-    segments.push([getHorizontalEdgePoint(REGION_MAP_ROWS, column), REGION_MAP_VERTICES[REGION_MAP_ROWS][column]]);
-  }
-
-  for (let row = REGION_MAP_ROWS - 1; row >= 0; row -= 1) {
-    segments.push([getVerticalEdgePoint(row, 0), REGION_MAP_VERTICES[row][0]]);
-  }
-
-  return buildCurvedPath(start, segments);
-}
-
-function getRegionBoundaryPaths() {
-  const paths = [];
-
-  for (let row = 1; row < REGION_MAP_ROWS; row += 1) {
-    for (let column = 0; column < REGION_MAP_COLUMNS; column += 1) {
-      const start = REGION_MAP_VERTICES[row][column];
-      const mid = getHorizontalEdgePoint(row, column);
-      const end = REGION_MAP_VERTICES[row][column + 1];
-      paths.push(buildCurvedPath(start, [[mid, end]], false));
+function computeMapLayout() {
+  const positions = new Map();
+  for (const region of GARDEN_REGIONS) {
+    if (region.kind !== "branch") {
+      positions.set(region.id, {
+        x: MAP_PADDING_X + (region.trunkIndex - 1) * MAP_TRUNK_SPACING,
+        y: MAP_TRUNK_Y + Math.sin(region.trunkIndex * 0.8) * MAP_TRUNK_SWAY,
+      });
     }
   }
-
-  for (let row = 0; row < REGION_MAP_ROWS; row += 1) {
-    for (let column = 1; column < REGION_MAP_COLUMNS; column += 1) {
-      const start = REGION_MAP_VERTICES[row][column];
-      const mid = getVerticalEdgePoint(row, column);
-      const end = REGION_MAP_VERTICES[row + 1][column];
-      paths.push(buildCurvedPath(start, [[mid, end]], false));
+  const branchDirection = new Map();
+  let nextDirection = -1;
+  for (const region of GARDEN_REGIONS) {
+    if (region.kind !== "branch") {
+      continue;
     }
+    if (!branchDirection.has(region.branchId)) {
+      branchDirection.set(region.branchId, nextDirection);
+      nextDirection = -nextDirection;
+    }
+    const anchor = positions.get(`trunk-${region.trunkIndex}`);
+    positions.set(region.id, {
+      x: anchor.x + region.step * MAP_BRANCH_STEP_SHIFT,
+      y: anchor.y + branchDirection.get(region.branchId) * MAP_BRANCH_STEP_OFFSET[region.step],
+    });
   }
-
-  return paths;
+  return positions;
 }
 
+const MAP_POSITIONS = computeMapLayout();
+
+function getMapNodeLabel(region) {
+  return region.kind === "branch" ? region.name.split("·").pop() : region.name;
+}
+
+function getMapNodeGlyph(region) {
+  if (region.kind === "branch") {
+    return region.step === 2 ? BRANCH_GLYPHS[region.branchType] : "·";
+  }
+  return String(region.trunkIndex);
+}
 function getRegionLabelLines(label) {
   if (label.length <= 4) {
     return [label];
@@ -969,20 +872,63 @@ function getLoadoutRuleDescription() {
   return `小精灵固有携带 ${innateNames}，本次出战另外装配 ${equippedNames}。局内升级池只会出现这些技能。`;
 }
 
-function getRewardMeta(region) {
-  if (!region?.reward) {
-    return "无奖励";
-  }
-
-  if (region.reward.type === "blessing" || region.reward.type === "character") {
-    const blessing = getBlessingDefinition(region.reward.targetId);
+function getRewardText(region, reward) {
+  if (reward.type === "blessing") {
+    const blessing = getBlessingDefinition(reward.targetId);
     const skillName = getSkillDefinition(blessing?.skillId)?.name;
-    const prepurchased = !isLiberated(region.id) && isBlessingGranted(progress.world, region.reward.targetId);
-    return `${prepurchased ? "赐福（已在研究所兑换）" : "获得赐福"}：${blessing?.name || region.reward.targetId}${skillName ? `（${skillName}）` : ""}`;
+    const prepurchased = !isLiberated(region.id) && isBlessingGranted(progress.world, reward.targetId);
+    return `${prepurchased ? "赐福（已在研究所兑换）" : "赐福"}：${blessing?.name || reward.targetId}${skillName ? `（${skillName}）` : ""}`;
   }
+  if (reward.type === "landscape") {
+    return `景观：${getLandscapeDefinition(reward.targetId)?.name || reward.targetId}`;
+  }
+  if (reward.type === "boon") {
+    return `特殊增益：${getSpecialBoonDefinition(reward.targetId)?.name || reward.targetId}`;
+  }
+  return reward.targetId;
+}
 
-  const landscape = getLandscapeDefinition(region.reward.targetId);
-  return `解锁景观：${landscape?.name || region.reward.targetId}`;
+function getRewardMeta(region) {
+  if (!region?.rewards?.length) {
+    return "无首通奖励";
+  }
+  return region.rewards.map((reward) => getRewardText(region, reward)).join("；");
+}
+
+function getRegionTypeText(region) {
+  if (region.kind === "branch") {
+    return `${BRANCH_TYPE_LABELS[region.branchType]} · 第 ${region.step} 节`;
+  }
+  return `${NODE_KIND_LABELS[region.kind]} · 第 ${region.trunkIndex} / ${TRUNK_LENGTH} 关`;
+}
+
+function getFinaleText(region) {
+  if (region.finale === "boss") {
+    const boss = MONSTER_LIBRARY.find((monster) => monster.id === region.bossId);
+    return `Boss：${boss?.name || region.bossId}（阶位 ${region.bossTier}）`;
+  }
+  return region.challenge ? "挑战战：每波叠加两个词条，精英首领收尾" : "精英首领收尾";
+}
+
+function getStarText(region) {
+  return `难度星 ${getRegionStarCount(progress.world, region.id)} / ${MAX_STARS_PER_REGION}`;
+}
+
+function getRegionLandscapeAuras(region) {
+  return getLandscapeAuras(region.id, progress.world.unlockedLandscapes);
+}
+
+function getAuraText(region) {
+  const auras = getRegionLandscapeAuras(region);
+  if (auras.length === 0) {
+    return "尚无景观光环";
+  }
+  return auras
+    .map(({ landscapeId, strength }) => {
+      const landscape = getLandscapeDefinition(landscapeId);
+      return `${landscape?.name || landscapeId} ${Math.round(strength * 100)}%${landscape?.aura ? "" : "（光环待设计）"}`;
+    })
+    .join("、");
 }
 
 function isLiberated(regionId) {
@@ -990,7 +936,7 @@ function isLiberated(regionId) {
 }
 
 function isFrontier(regionId) {
-  return !isLiberated(regionId) && isRegionAdjacentToLiberated(regionId, progress.world.liberatedRegions);
+  return !isLiberated(regionId) && isRegionReachable(regionId, progress.world.liberatedRegions);
 }
 
 function canDeployToRegion(region) {
@@ -1256,7 +1202,7 @@ function renderPersistentPanels() {
   }
   if (elements.worldSummaryText) {
     elements.worldSummaryText.textContent = progress.world.tutorialCompleted
-      ? `当前前线区域 ${frontierCount} 处，已获赐福 ${grantedBlessings.length} 份，已恢复景观 ${progress.world.unlockedLandscapes.length} 处。`
+      ? `当前前线区域 ${frontierCount} 处，已获赐福 ${grantedBlessings.length} 份，已恢复景观 ${progress.world.unlockedLandscapes.length} 处，已领悟特殊增益 ${getAllowedBoonIds(progress.world).length} 个。`
       : "先完成三分钟首战，再从主菜单自由切换战争、研究所、图书馆与害虫星球入口。";
   }
 
@@ -1264,6 +1210,7 @@ function renderPersistentPanels() {
     elements.menuSummary.innerHTML = [
       ["已解放区域", `${liberatedCount} / ${GARDEN_REGIONS.length}`],
       ["前线区域", `${frontierCount}`],
+      ["难度星", `${getTotalStarCount(progress.world)} / ${GARDEN_REGIONS.length * MAX_STARS_PER_REGION}`],
       ["最高等级", `Lv.${progress.meta.bestLevel}`],
       ["最长生存", formatDuration(progress.meta.bestTime)],
     ]
@@ -1296,7 +1243,7 @@ function renderPersistentPanels() {
   if (elements.prepSummary) {
     elements.prepSummary.innerHTML = [
       ["目标区域", getRegionTileLabel(selectedRegion)],
-      ["出战角色", selectedCharacter?.name || "小精灵"],
+      ["出战角色", "小精灵"],
       ["战役难度", selectedDifficulty.name],
       ["区域奖励", getRewardMeta(selectedRegion)],
     ]
@@ -1318,75 +1265,64 @@ function renderPersistentPanels() {
 
 function renderGardenMap() {
   const selectedRegion = getRegionDefinition(selectedRegionId) || GARDEN_REGIONS[0];
-  const continentOutline = getRegionMapOutlinePath();
-  const internalBoundaries = getRegionBoundaryPaths();
-  const regionNodes = GARDEN_REGIONS.map((region, index) => {
-    const geometry = getRegionCellGeometry(index);
-    const regionName = getRegionTileLabel(region);
-    const liberated = isLiberated(region.id);
-    const frontier = isFrontier(region.id);
-    const locked = !liberated && !frontier;
-    const stateClass = `${liberated ? "is-liberated" : frontier ? "is-frontier" : "is-locked"} ${selectedRegion.id === region.id ? "is-selected" : ""}`.trim();
-    return {
-      shape: `
-        <path
+  const getState = (region) => (isLiberated(region.id) ? "is-liberated" : isFrontier(region.id) ? "is-frontier" : "is-locked");
+
+  const edges = GARDEN_REGIONS.filter((region) => region.parentId)
+    .map((region) => {
+      const from = MAP_POSITIONS.get(region.parentId);
+      const to = MAP_POSITIONS.get(region.id);
+      const open = isLiberated(region.parentId);
+      const kindClass = region.kind === "branch" ? "map-edge--branch" : "map-edge--trunk";
+      return `<path class="map-edge ${kindClass} ${open ? "is-open" : ""}" d="M ${from.x.toFixed(1)} ${from.y.toFixed(1)} L ${to.x.toFixed(1)} ${to.y.toFixed(1)}"></path>`;
+    })
+    .join("");
+
+  const nodes = GARDEN_REGIONS.map((region) => {
+    const position = MAP_POSITIONS.get(region.id);
+    const radius = MAP_NODE_RADIUS[region.kind];
+    const stateClass = `${getState(region)} ${selectedRegion.id === region.id ? "is-selected" : ""}`.trim();
+    const locked = getState(region) === "is-locked";
+    const label = getMapNodeLabel(region);
+    const typeClass = region.kind === "branch" ? `map-node--${region.branchType}` : `map-node--${region.kind}`;
+    const stars = getRegionStarCount(progress.world, region.id);
+    const labelY = position.y + radius + 18;
+    return `
+      <g class="map-node ${typeClass}">
+        <circle
           class="region-shape ${stateClass}"
           data-region-id="${region.id}"
           data-locked="${locked ? "true" : "false"}"
           role="button"
           tabindex="${locked ? "-1" : "0"}"
-          aria-label="${regionName}"
+          aria-label="${region.name} · ${getRegionTypeText(region)}"
           aria-disabled="${locked ? "true" : "false"}"
-          d="${geometry.path}"
-        ></path>
-      `,
-      fog: locked
-        ? `
-          <path class="region-fog region-fog--base" d="${geometry.path}" fill="url(#regionFogPattern)"></path>
-          <path class="region-fog region-fog--veil" d="${geometry.path}" fill="url(#regionFogGradient)" filter="url(#regionFogBlur)"></path>
-        `
-        : "",
-      label: renderRegionLabelText(regionName, geometry.labelX, geometry.labelY, `region-label ${stateClass}`.trim()),
-    };
-  });
+          cx="${position.x.toFixed(1)}"
+          cy="${position.y.toFixed(1)}"
+          r="${radius}"
+        ></circle>
+        <text class="map-node-glyph ${stateClass}" x="${position.x.toFixed(1)}" y="${(position.y + 5).toFixed(1)}" aria-hidden="true">${getMapNodeGlyph(region)}</text>
+        ${renderRegionLabelText(label, position.x, labelY, `region-label ${stateClass}`)}
+        ${stars > 0 ? `<text class="map-node-stars" x="${position.x.toFixed(1)}" y="${(position.y - radius - 8).toFixed(1)}" aria-hidden="true">${"★".repeat(stars)}</text>` : ""}
+      </g>
+    `;
+  }).join("");
 
   elements.regionGrid.innerHTML = `
-    <div class="region-board">
-      <svg class="region-map" viewBox="0 0 ${REGION_MAP_VIEWBOX_WIDTH} ${REGION_MAP_VIEWBOX_HEIGHT}" role="img" aria-label="花园大陆分区地图">
-        <defs>
-          <linearGradient id="regionFogGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="#f7faf7" stop-opacity="0.88"></stop>
-            <stop offset="52%" stop-color="#ebf0ec" stop-opacity="0.54"></stop>
-            <stop offset="100%" stop-color="#dde7df" stop-opacity="0.8"></stop>
-          </linearGradient>
-          <pattern id="regionFogPattern" width="180" height="160" patternUnits="userSpaceOnUse">
-            <rect width="180" height="160" fill="#eef3ef" fill-opacity="0.28"></rect>
-            <ellipse cx="52" cy="48" rx="40" ry="18" fill="#ffffff" fill-opacity="0.22"></ellipse>
-            <ellipse cx="124" cy="76" rx="54" ry="22" fill="#ffffff" fill-opacity="0.18"></ellipse>
-            <ellipse cx="96" cy="122" rx="48" ry="18" fill="#e4ece5" fill-opacity="0.24"></ellipse>
-          </pattern>
-          <filter id="regionFogBlur" x="-10%" y="-10%" width="120%" height="120%">
-            <feGaussianBlur stdDeviation="6"></feGaussianBlur>
-          </filter>
-        </defs>
-        <path class="region-continent-shadow" d="${continentOutline}"></path>
-        <path class="region-continent" d="${continentOutline}"></path>
-        <g class="region-shapes">
-          ${regionNodes.map((node) => node.shape).join("")}
-        </g>
-        <g class="region-fogs" aria-hidden="true">
-          ${regionNodes.map((node) => node.fog).join("")}
-        </g>
-        <g class="region-boundaries" aria-hidden="true">
-          ${internalBoundaries.map((path) => `<path class="region-boundary" d="${path}"></path>`).join("")}
-        </g>
-        <g class="region-labels" aria-hidden="true">
-          ${regionNodes.map((node) => node.label).join("")}
-        </g>
+    <div class="region-board" style="width: ${MAP_WIDTH}px; height: ${MAP_HEIGHT}px;">
+      <svg class="region-map" viewBox="0 0 ${MAP_WIDTH} ${MAP_HEIGHT}" width="${MAP_WIDTH}" height="${MAP_HEIGHT}" role="img" aria-label="花园战役地图：主干与分支">
+        <g class="map-edges" aria-hidden="true">${edges}</g>
+        <g class="map-nodes">${nodes}</g>
       </svg>
     </div>
   `;
 
+  // 选中节点不在可视范围内时，把它滚到视野中间。
+  const selectedPosition = MAP_POSITIONS.get(selectedRegion.id);
+  const viewLeft = elements.regionGrid.scrollLeft;
+  const viewWidth = elements.regionGrid.clientWidth;
+  if (selectedPosition && viewWidth > 0 && (selectedPosition.x < viewLeft + 60 || selectedPosition.x > viewLeft + viewWidth - 60)) {
+    elements.regionGrid.scrollLeft = Math.max(0, selectedPosition.x - viewWidth / 2);
+  }
   const selectRegion = (regionId) => {
     persistWorldSelection({
       selectedRegionId: regionId,
@@ -1504,58 +1440,65 @@ function renderGardenMap() {
 }
 
 function renderSelectedRegionSummary(region) {
-  const boss = MONSTER_LIBRARY.find((monster) => monster.id === region.bossId);
   const specialMonster = MONSTER_LIBRARY.find((monster) => monster.id === region.specialMonsterId);
   const canDeploy = canDeployToRegion(region);
-  const statusText = isLiberated(region.id) ? "已解放，可重复部署" : isFrontier(region.id) ? "与已解放区域相邻，可发起新的解放战" : "尚未与解放区域相邻";
+  const statusText = isLiberated(region.id) ? "已解放，可重复部署刷难度星" : isFrontier(region.id) ? "前一节点已解放，可发起解放战" : "需先解放前一节点";
 
   elements.regionSummary.innerHTML = `
     <article class="map-summary-card">
       <strong>${getRegionTileLabel(region)}</strong>
+      <span class="card-note">${getRegionTypeText(region)} · 约 ${Math.round(region.durationSeconds / 60)} 分钟</span>
       <span class="card-note">${region.description}</span>
     </article>
     <article class="map-summary-card">
-      <strong>镇守目标</strong>
-      <span class="card-note">${boss?.name || region.bossId} · Boss 阶位 ${region.bossTier}</span>
+      <strong>收尾</strong>
+      <span class="card-note">${getFinaleText(region)}</span>
     </article>
     <article class="map-summary-card">
       <strong>亲属部队</strong>
       <span class="card-note">${specialMonster?.name || region.specialMonsterId}</span>
     </article>
     <article class="map-summary-card">
-      <strong>区域奖励</strong>
+      <strong>首通奖励</strong>
       <span class="card-note">${getRewardMeta(region)}</span>
     </article>
     <article class="map-summary-card">
+      <strong>景观光环</strong>
+      <span class="card-note">${getAuraText(region)}</span>
+    </article>
+    <article class="map-summary-card">
       <strong>状态</strong>
-      <span class="card-note">${statusText}</span>
+      <span class="card-note">${statusText} · ${getStarText(region)}</span>
     </article>
   `;
 
   elements.openWarPrepButton.disabled = !canDeploy;
-  elements.openWarPrepButton.textContent = canDeploy ? (isLiberated(region.id) ? "重新部署" : "发起战争") : "区域未连通";
+  elements.openWarPrepButton.textContent = canDeploy ? (isLiberated(region.id) ? "重新部署" : "发起战争") : "节点未连通";
 }
 
 function renderWarPrep() {
   const region = getRegionDefinition(selectedRegionId) || GARDEN_REGIONS[0];
   const selectedDifficulty = getWarDifficulty(selectedWarDifficultyId);
-  const boss = MONSTER_LIBRARY.find((monster) => monster.id === region.bossId);
   const specialMonster = MONSTER_LIBRARY.find((monster) => monster.id === region.specialMonsterId);
+  const clearedDifficulties = progress.world.regionStars[region.id] || [];
 
   elements.prepRegionName.textContent = getRegionTileLabel(region);
-  elements.prepRegionMeta.textContent = `镇守 Boss：${boss?.name || region.bossId} · 亲属部队：${specialMonster?.name || region.specialMonsterId} · 战斗时长 ${Math.round(region.durationSeconds / 60)} 分钟 · ${getRewardMeta(region)}`;
+  elements.prepRegionMeta.textContent = `${getRegionTypeText(region)} · ${getFinaleText(region)} · 亲属部队：${specialMonster?.name || region.specialMonsterId} · 战斗时长 ${Math.round(region.durationSeconds / 60)} 分钟 · ${getRewardMeta(region)} · 光环：${getAuraText(region)}`;
   elements.prepRegionDescription.textContent = region.description;
   elements.prepSelectedDifficulty.textContent = selectedDifficulty.name;
   elements.prepRuleText.textContent = getLoadoutRuleDescription();
   elements.confirmWarButton.disabled = !canDeployToRegion(region);
 
-  elements.warDifficultyOptions.innerHTML = WAR_DIFFICULTIES.map((difficulty) => `
-    <button class="prep-option ${difficulty.id === selectedWarDifficultyId ? "is-selected" : ""}" data-war-difficulty="${difficulty.id}">
-      <strong>${difficulty.name}</strong>
-      <span class="card-note">${difficulty.description}</span>
-      <small>敌潮 ${difficulty.enemyScale.toFixed(2)}x · 奖励 ${difficulty.energyScale.toFixed(2)}x</small>
-    </button>
-  `).join("");
+  elements.warDifficultyOptions.innerHTML = WAR_DIFFICULTIES.map((difficulty) => {
+    const starred = clearedDifficulties.includes(difficulty.id);
+    return `
+      <button class="prep-option ${difficulty.id === selectedWarDifficultyId ? "is-selected" : ""}" data-war-difficulty="${difficulty.id}">
+        <strong>${starred ? "★ " : "☆ "}${difficulty.name}</strong>
+        <span class="card-note">${difficulty.description}</span>
+        <small>敌潮 ${difficulty.enemyScale.toFixed(2)}x · 奖励 ${difficulty.energyScale.toFixed(2)}x · ${starred ? "已获星" : `首通得星 +${getStarEnergyReward(region.id, difficulty.id)} 能量`}</small>
+      </button>
+    `;
+  }).join("");
 
   for (const button of elements.warDifficultyOptions.querySelectorAll("[data-war-difficulty]")) {
     button.addEventListener("click", () => {
@@ -1986,15 +1929,40 @@ function renderLibrary() {
 
   elements.libraryRegions.innerHTML = GARDEN_REGIONS.map((region) => {
     const known = isLiberated(region.id) || isFrontier(region.id);
-    return createCodexCard(getRegionTileLabel(region), known ? region.description : "该区域仍被迷雾遮蔽，需先从相邻区域推进。", getRewardMeta(region), !known);
+    return createCodexCard(
+      getRegionTileLabel(region),
+      known ? `${getRegionTypeText(region)}。${region.description}` : "该区域仍被迷雾遮蔽，需先解放前一节点。",
+      known ? `${getRewardMeta(region)} · ${getStarText(region)}` : "未连通",
+      !known,
+    );
   }).join("");
 
   elements.libraryLandscapes.innerHTML = LANDSCAPE_LIBRARY.map((landscape) => {
     const unlocked = progress.world.unlockedLandscapes.includes(landscape.id);
-    return createCodexCard(landscape.name, unlocked ? landscape.description : "尚未恢复该景观。", unlocked ? landscape.bonusText : "未恢复", !unlocked);
+    const home = getLandscapeHomeRegion(landscape.id);
+    const auraText = landscape.aura ? `光环「${landscape.aura.name}」：${landscape.aura.text}` : "光环效果待设计。";
+    return createCodexCard(
+      landscape.name,
+      unlocked ? `${landscape.description} ${auraText}` : `尚未恢复。位于 ${home ? getRegionTileLabel(home) : "未知分支"}。`,
+      unlocked ? "已恢复" : "未恢复",
+      !unlocked,
+    );
   }).join("");
 
-  elements.codexBoosts.innerHTML = BOOST_CODEX.map((boost) => createCodexCard(boost.name, boost.description, boost.type, false)).join("");
+  const allowedBoons = new Set(getAllowedBoonIds(progress.world));
+  elements.codexBoosts.innerHTML = BOOST_CODEX.map((boost) => {
+    if (boost.type !== "精英增益") {
+      return createCodexCard(boost.name, boost.description, boost.type, false);
+    }
+    const unlocked = allowedBoons.has(boost.id);
+    const source = GARDEN_REGIONS.find((region) => region.rewards.some((reward) => reward.type === "boon" && reward.targetId === boost.id));
+    return createCodexCard(
+      boost.name,
+      unlocked ? boost.description : `尚未领悟。来源：${source ? getRegionTileLabel(source) : "未知"}。`,
+      unlocked ? boost.type : `${boost.type} · 未解锁`,
+      !unlocked,
+    );
+  }).join("");
 }
 
 function openIntroStory() {
@@ -2102,13 +2070,17 @@ function buildRunConfig(regionId, difficultyId, tutorial = false) {
     region,
     difficulty,
     options: {
-      difficultyLevel: region.bossTier,
+      difficultyLevel: region.difficultyLevel,
       bossId: region.bossId,
+      finale: region.finale,
+      challenge: region.challenge,
+      allowedBoonIds: getAllowedBoonIds(progress.world),
+      landscapeAuras: getRegionLandscapeAuras(region),
       roundDurationSeconds: region.durationSeconds,
       initialSkillId,
       allowedSkillIds,
       profileScales: tutorial ? TUTORIAL_PROFILE_SCALES : difficulty,
-      energyRewardScale: tutorial ? 0.9 : 0.95 + region.index * 0.03,
+      energyRewardScale: tutorial ? 0.9 : 0.95 + region.trunkIndex * 0.03,
       mode: tutorial ? "tutorial" : "regionWar",
       characterId: PROTAGONIST_BLESSING_ID,
       regionId: region.id,
@@ -2195,6 +2167,7 @@ function handleRunEnd(result) {
     setActiveView("menu");
 
     if (result.victory) {
+      progress = awardRegionStar(progress, INITIAL_REGION_ID, "normal");
       progress = updateWorldState(progress, {
         introSeen: true,
         tutorialCompleted: true,
@@ -2207,9 +2180,9 @@ function handleRunEnd(result) {
         eyebrow: "Liberation",
         title: "众愿苗圃守住了",
         paragraphs: [
-          "镇守者被击退的那一刻，苗圃里有一份力量醒了过来——那是曾经凝聚出你的人之一。它把自己的赐福交到你手上。",
-          "这就是接下来的规则：每解放一片区域，就有一位旧日守护者恢复神智，并把力量作为赐福交给你。出战前能带上场的赐福有限，带什么由你决定。",
-          "主菜单的四大入口已经开放。新的区域必须从相邻区域逐步推进，你也可以先去研究所扩充技能槽、整理战力。",
+          "压阵的首领倒下了。苗圃还在，凝聚出你的那些力量也还在。",
+          "接下来的规则：沿着主干一关一关往前推，每隔三关会有被改写的镇守者，击退它，就有一位旧日守护者醒来，把力量作为赐福交给你。主干两旁还有分支，通往更多守护者、被侵蚀的景观和新的特殊增益。",
+          "越往后越难，硬闯不如先绕进分支变强。已解放的区域可以用更高难度重打，换取难度星。",
         ],
         presentation: "cinematic",
         sceneTheme: "liberation",
@@ -2229,7 +2202,7 @@ function handleRunEnd(result) {
       title: "众愿苗圃失守了",
       paragraphs: [
         "最后一片苗圃被虫潮淹过去了。凝聚出你的那些力量还在，所以这件事可以重来。",
-        "再试一次：用 W A S D 移动、Space 闪现躲开冲上来的虫子，技能会自动开火。撑过三波并击退镇守者就算守住。",
+        "再试一次：用 W A S D 移动、Space 闪现躲开冲上来的虫子，技能会自动开火。撑过三波并击败压阵的首领就算守住。",
       ],
       primaryLabel: "再次迎战",
       primaryAction: () => {
@@ -2239,9 +2212,23 @@ function handleRunEnd(result) {
     return;
   }
 
+  let starLine = "";
   if (result.mode === "regionWar" && result.victory && region) {
+    const starsBefore = getRegionStarCount(progress.world, region.id);
+    const coinsBefore = progress.meta.totalCoins;
+    progress = awardRegionStar(progress, region.id, selectedWarDifficultyId);
+    saveProgress(progress);
+    if (getRegionStarCount(progress.world, region.id) > starsBefore) {
+      starLine = `获得难度星（${difficulty.name}），植物能量 +${progress.meta.totalCoins - coinsBefore}`;
+    }
+  }
+
+  if (result.mode === "regionWar" && result.victory && region && !isLiberated(region.id)) {
     const rewardMeta = getRewardMeta(region);
-    progress = unlockRegionReward(progress, region.id, region.reward);
+    const finaleName = region.finale === "boss"
+      ? MONSTER_LIBRARY.find((monster) => monster.id === region.bossId)?.name || "Boss"
+      : "压阵的精英首领";
+    progress = liberateRegion(progress, region.id);
     progress = updateWorldState(progress, {
       tutorialCompleted: true,
       selectedRegionId: region.id,
@@ -2255,8 +2242,9 @@ function handleRunEnd(result) {
       eyebrow: "Victory",
       title: `${getRegionTileLabel(region)} 已解放`,
       paragraphs: [
-        `镇守 ${getRegionTileLabel(region)} 的 ${MONSTER_LIBRARY.find((monster) => monster.id === region.bossId)?.name || "Boss"} 已被击退。`,
-        `${rewardMeta}。新的相邻区域现在已经对你开放。`,
+        `镇守 ${getRegionTileLabel(region)} 的 ${finaleName} 已被击退。`,
+        `首通奖励：${rewardMeta}。后续节点现在已经对你开放。`,
+        ...(starLine ? [starLine] : []),
         ...resonanceLines,
       ],
       presentation: "cinematic",
@@ -2282,6 +2270,7 @@ function handleRunEnd(result) {
     ["角色等级", `Lv.${result.level}`],
     ["击败害虫", `${result.kills}`],
     ["获得植物能量", `${result.coinsEarned}`],
+    ...(starLine ? [["难度星", starLine]] : []),
     ...resonanceLines.map((line) => ["赐福共鸣", line]),
   ]
     .map(

@@ -886,6 +886,72 @@ h3 {
   opacity: 0.58;
 }
 
+/* ── 战役地图：主干 + 分支 ── */
+.map-edge {
+  fill: none;
+  stroke: rgba(98, 121, 83, 0.28);
+  stroke-width: 6px;
+  stroke-linecap: round;
+}
+
+.map-edge--branch {
+  stroke-width: 4px;
+  stroke-dasharray: 2 9;
+}
+
+.map-edge.is-open {
+  stroke: rgba(98, 150, 83, 0.72);
+}
+
+.map-node .region-shape {
+  stroke: rgba(98, 121, 83, 0.5);
+  stroke-width: 2.5px;
+}
+
+.map-node--trunkBoss .region-shape {
+  stroke-width: 4px;
+}
+
+.map-node--landscape .region-shape.is-frontier,
+.map-node--landscape .region-shape.is-liberated {
+  stroke: rgba(66, 140, 176, 0.82);
+}
+
+.map-node--boon .region-shape.is-frontier,
+.map-node--boon .region-shape.is-liberated {
+  stroke: rgba(176, 96, 196, 0.8);
+}
+
+.map-node--skill .region-shape.is-frontier,
+.map-node--skill .region-shape.is-liberated {
+  stroke: rgba(222, 150, 52, 0.85);
+}
+
+.map-node-glyph {
+  fill: rgba(58, 76, 48, 0.9);
+  font-size: 14px;
+  font-weight: 800;
+  text-anchor: middle;
+  pointer-events: none;
+}
+
+.map-node-glyph.is-locked {
+  opacity: 0.5;
+}
+
+.map-node-stars {
+  fill: rgba(232, 168, 40, 0.95);
+  font-size: 11px;
+  text-anchor: middle;
+  letter-spacing: 1px;
+  pointer-events: none;
+}
+
+.map-node .region-label {
+  font-size: 12px;
+  pointer-events: none;
+}
+
 .region-label.is-selected {
   fill: rgba(96, 57, 13, 0.98);
 }

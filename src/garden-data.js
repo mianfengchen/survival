@@ -1,7 +1,7 @@
 import { SKILL_LIBRARY } from "./skills.js";
 
-const REGION_COLUMNS = 6;
-const REGION_ROWS = 6;
+// Boss 与区域专属亲族怪的数量；地图节点按推进顺序从中取用。
+const REGION_SPECIAL_MONSTER_COUNT = 36;
 
 export const WAR_DIFFICULTIES = [
   {
@@ -208,78 +208,83 @@ CHARACTER_LIBRARY.push(
   })),
 );
 
+// 景观：分支末端解锁，作用为局内规则光环。强度随所在节点与景观的距离衰减，
+// 见 getLandscapeAuras。效果实现在 game.js 的 updateLandscapeAuras 及相关钩子。
 export const LANDSCAPE_LIBRARY = [
   {
     id: "sunDial",
     name: "日晷花坛",
-    description: "永久提高经验吸取范围。",
-    bonusText: "吸取经验范围 +10%",
+    description: "花园最古老的暖阳花坛，日影一到正午，散落的光都会聚回来。",
+    aura: {
+      name: "正午",
+      text: "每 60 秒迎来一次正午：全图经验飞向你，并在 6 秒内让技能冷却加快（最高 +50%，按光环强度缩放）。",
+    },
   },
   {
     id: "glassPond",
     name: "镜露池",
-    description: "永久提高经验获取效率。",
-    bonusText: "经验收益 +8%",
+    description: "一池映着天光的晨露，水面比天空还亮。",
+    aura: { name: "倒影", text: "闪现后在原地留下倒影，存在 4 秒，把附近的害虫引过去（引力范围随光环强度扩大，Boss 不受影响）。" },
   },
   {
     id: "windArch",
     name: "风拱廊",
-    description: "永久提高移动速度。",
-    bonusText: "移速 +5%",
+    description: "藤蔓搭成的长廊，风从这里穿过整片花园。",
+    aura: { name: "穿堂风", text: "每 20 秒一阵风横扫全场，把害虫朝同一方向推开并减速（推力与减速随光环强度缩放，Boss 不受影响）。" },
   },
   {
     id: "moonBridge",
     name: "月桥石径",
-    description: "永久提高冷却压缩。",
-    bonusText: "冷却缩减 +4%",
+    description: "只在月光下才看得清的石径。",
+    aura: { name: "月相", text: "每 90 秒入夜 12 秒：害虫移速最多 -30%，你的暴击率最多 +15%（按光环强度缩放）。" },
   },
   {
     id: "fernMaze",
     name: "蕨影迷宫",
-    description: "永久提高最大生命。",
-    bonusText: "生命上限 +10",
+    description: "蕨叶层层叠叠，连害虫都会在里面迷路。",
+    aura: { name: "迷途", text: "每 3 秒，身边的害虫有一定几率（最多 25%）原地打转 1.5 秒（Boss 不受影响）。" },
   },
   {
     id: "amberGazebo",
     name: "琥珀凉亭",
-    description: "永久提升投射物速度。",
-    bonusText: "弹道速度 +6%",
+    description: "树脂凝成的凉亭，时间在这里走得很慢。",
+    aura: { name: "封存", text: "每 40 秒把身边的敌方弹幕凝成琥珀并清掉（范围随光环强度扩大）。" },
   },
   {
     id: "sporeTower",
     name: "孢风塔",
-    description: "永久提升召唤物持续时间。",
-    bonusText: "召唤持续时间 +8%",
+    description: "菌伞堆成的高塔，风一吹就落下孢子雨。",
+    aura: { name: "孢雨", text: "每 30 秒下 8 秒孢子雨，全场害虫每秒叠 1 层孢毒（伤害随难度档位与光环强度缩放）。" },
   },
   {
     id: "ivyGate",
     name: "常春门",
-    description: "永久减少触碰伤害。",
-    bonusText: "护甲 +1",
+    description: "花园最早的围墙大门，四季都爬满常春藤。",
+    aura: { name: "守门", text: "受伤后生命低于 30% 时长出一圈藤墙，挡住接触伤害并把害虫推开（最长 5 秒，按光环强度缩放），一局 2 次。" },
   },
   {
     id: "starWell",
     name: "星泉井",
-    description: "永久提升暴击几率。",
-    bonusText: "暴击率 +3%",
+    description: "夜里会映出星星的古井。",
+    aura: { name: "流星", text: "每 25 秒一颗流星砸向害虫最密集的地方，伤害随你的等级成长、按光环强度缩放。" },
   },
   {
     id: "mossLab",
     name: "苔光实验台",
-    description: "永久提升研究效率。",
-    bonusText: "研究所强化价格 -5%",
+    description: "长满荧光苔的石台，研究员们曾在这里记下一切。",
+    aura: { name: "采样", text: "波间商店刷新便宜 1 露金；光环强度 30% 起多上架 1 件货；60% 起每次开店第一次刷新免费。" },
   },
   {
     id: "pollinatorGate",
     name: "授粉回廊",
-    description: "永久提升投射物体积。",
-    bonusText: "抛射物体积 +6%",
+    description: "蜂蝶往来的回廊，花粉在空中飘成金雾。",
+    aura: { name: "授粉", text: "拾取经验时有几率（最多 10%）在原地开一朵花，2 秒后炸开伤害周围害虫，伤害随等级成长。" },
   },
   {
     id: "crystalTerrace",
     name: "晶露露台",
-    description: "永久提升局内能量获取。",
-    bonusText: "植物能量收益 +6%",
+    description: "晨露凝成晶体的露台，能量在这里最充沛。",
+    aura: { name: "凝晶", text: "每击败 120 只害虫，在原地结出一颗晶露；捡到后回复最多 15% 生命并最多 3 秒无敌（按光环强度缩放）。" },
   },
 ];
 
@@ -569,29 +574,10 @@ function createRegionalSpecialMonster(regionIndex) {
   };
 }
 
-export const REGION_SPECIAL_MONSTERS = Array.from({ length: REGION_COLUMNS * REGION_ROWS }, (_, index) => createRegionalSpecialMonster(index));
+export const REGION_SPECIAL_MONSTERS = Array.from({ length: REGION_SPECIAL_MONSTER_COUNT }, (_, index) => createRegionalSpecialMonster(index));
 
-function createRegionReward(regionIndex) {
-  // 区域 index i 的首次解放授予 CHARACTER_LIBRARY[i] 的初赐。
-  // 这是赐福的确定性获取渠道（渠道 A），与 createBlessing 的 sourceRegionId 互为镜像。
-  if (regionIndex < CHARACTER_LIBRARY.length) {
-    return {
-      type: "blessing",
-      targetId: CHARACTER_LIBRARY[regionIndex].id,
-    };
-  }
-
-  // 注：当前 36 区域 ↔ 36 提供者恰好一一对应，故景观奖励暂不可达。
-  // 景观将在第 3 阶段地图重构时改为分支终点奖励（见 docs/design-notes.md）。
-  const landscapeIndex = (regionIndex - CHARACTER_LIBRARY.length) % LANDSCAPE_LIBRARY.length;
-  return {
-    type: "landscape",
-    targetId: LANDSCAPE_LIBRARY[landscapeIndex].id,
-  };
-}
-
-function getRegionBoss(regionIndex) {
-  const regionBossIds = [
+// 36 名 Boss，按强度从低到高排列；地图生成时按推进顺序依次分配给带 Boss 的节点。
+const REGION_BOSS_IDS = [
     "clockvineSerpent",
     "amberShellCrab",
     "moonpetalMoth",
@@ -628,43 +614,217 @@ function getRegionBoss(regionIndex) {
     "grandPrismKeeper",
     "lastLanternRoot",
     "heartcoreDevourer",
-  ];
-  const bossTier = regionIndex + 1;
+];
+
+/* ── 战役地图：主干 + 分支（第 3 阶段）──
+   见 docs/design-notes.md「第 3 阶段」。
+
+   主干 34 关，不硬性卡关：第 3、6 … 33 关为 Boss 关并授予赐福，第 34 关为虫王。
+   33 条分支挂在主干上，每条 2 节，按类型给奖励：
+     技能分支：两节各给 1 份赐福，末端是 Boss 战
+     景观分支：末端是 Boss 战，解锁景观
+     增益分支：末端是挑战战（叠加词条、首领收尾），解锁 1 个特殊增益
+   Boss、赐福、景观、增益都按推进顺序依次分配，越靠后奖励越强。 */
+
+export const TRUNK_LENGTH = 34;
+const TRUNK_BOSS_INTERVAL = 3;
+const BRANCH_STEPS = 2;
+// 分支挂载点：主干第 2–33 关各挂 1 条，中段第 18 关多挂 1 条，共 33 条。
+const BRANCH_ATTACH_TRUNK_INDICES = [...Array.from({ length: 32 }, (_, index) => index + 2), 18].sort((left, right) => left - right);
+const BRANCH_TYPE_COUNTS = Object.freeze({ skill: 12, landscape: 12, boon: 9 });
+
+// 开局即可在猎杀波抽到的特殊增益；其余 9 个由增益分支解锁。
+export const STARTER_BOON_IDS = Object.freeze(["multicast", "phaseFade", "chargedStrike"]);
+export const BRANCH_BOON_IDS = Object.freeze([
+  "chainTrigger",
+  "safeTeleport",
+  "mirrorImage",
+  "echoSpiral",
+  "emberSeed",
+  "killingIntent",
+  "frostBud",
+  "iceThorn",
+  "soulStrip",
+]);
+
+export const NODE_DURATION_SECONDS = Object.freeze({
+  tutorial: 180,
+  trunk: 600,
+  trunkBoss: 1200,
+  branch: 480,
+});
+
+export const NODE_KIND_LABELS = Object.freeze({
+  trunk: "主干",
+  trunkBoss: "主干 Boss 关",
+  branch: "分支",
+});
+
+export const BRANCH_TYPE_LABELS = Object.freeze({
+  skill: "技能分支",
+  landscape: "景观分支",
+  boon: "增益分支",
+});
+
+const BRANCH_STEP_SUFFIX = Object.freeze({
+  skill: ["苏醒小径", "守灵深处"],
+  landscape: ["外环"],
+  boon: ["试炼前庭", "试炼场"],
+});
+
+// 按目标比例交错排列分支类型，避免同类分支扎堆。
+function buildBranchTypeSequence(total) {
+  const types = Object.keys(BRANCH_TYPE_COUNTS);
+  const used = Object.fromEntries(types.map((type) => [type, 0]));
+  const sequence = [];
+  for (let index = 0; index < total; index += 1) {
+    let picked = null;
+    let bestDeficit = -Infinity;
+    for (const type of types) {
+      if (used[type] >= BRANCH_TYPE_COUNTS[type]) {
+        continue;
+      }
+      const deficit = (BRANCH_TYPE_COUNTS[type] * (index + 1)) / total - used[type];
+      if (deficit > bestDeficit) {
+        bestDeficit = deficit;
+        picked = type;
+      }
+    }
+    used[picked] += 1;
+    sequence.push(picked);
+  }
+  return sequence;
+}
+
+// 难度档位 1–10 随主干推进线性上升；分支沿用挂载点的档位。
+function getTrunkDifficultyLevel(trunkIndex) {
+  return 1 + Math.round(((trunkIndex - 1) * 9) / (TRUNK_LENGTH - 1));
+}
+
+function getTrunkName(trunkIndex) {
+  if (trunkIndex === 1) {
+    return "众愿苗圃";
+  }
+  if (trunkIndex === TRUNK_LENGTH) {
+    return "星花终庭";
+  }
+  return REGION_THEMES[trunkIndex - 1];
+}
+
+function createTrunkNode(trunkIndex) {
+  const tutorial = trunkIndex === 1;
+  const final = trunkIndex === TRUNK_LENGTH;
+  const bossStage = final || trunkIndex % TRUNK_BOSS_INTERVAL === 0;
+  const kind = bossStage ? "trunkBoss" : "trunk";
   return {
-    bossTier,
-    bossId: regionBossIds[regionIndex] || "heartcoreDevourer",
+    id: `trunk-${trunkIndex}`,
+    kind,
+    branchType: null,
+    branchId: null,
+    step: 0,
+    trunkIndex,
+    parentId: trunkIndex === 1 ? null : `trunk-${trunkIndex - 1}`,
+    name: getTrunkName(trunkIndex),
+    description: tutorial
+      ? "花园众人凝聚出小精灵的地方，也是防线尚未被击穿的最后一片苗圃。第一场保卫战从这里打起。"
+      : final
+        ? "虫王盘踞的终庭。击退它，才算真正守住了花园。"
+        : bossStage
+          ? "被改写的镇守者盘踞在这里。击退它，沉睡在这片土地里的旧日守护者就会醒来。"
+          : "被害虫星球的远征军侵蚀的主干区域，清掉压阵的精英首领即可推进。",
+    finale: bossStage ? "boss" : "leader",
+    challenge: false,
+    tutorialRegion: tutorial,
+    final,
+    difficultyLevel: getTrunkDifficultyLevel(trunkIndex),
+    durationSeconds: tutorial ? NODE_DURATION_SECONDS.tutorial : bossStage ? NODE_DURATION_SECONDS.trunkBoss : NODE_DURATION_SECONDS.trunk,
+    rewardKinds: bossStage && !final ? ["blessing"] : [],
+    progressKey: trunkIndex + (final ? 1 : 0),
   };
 }
 
-function createRegion(regionIndex) {
-  const column = regionIndex % REGION_COLUMNS;
-  const row = Math.floor(regionIndex / REGION_COLUMNS);
-  const reward = createRegionReward(regionIndex);
-  const boss = getRegionBoss(regionIndex);
-  const specialMonster = REGION_SPECIAL_MONSTERS[regionIndex];
-  return {
-    id: `region-${regionIndex + 1}`,
-    index: regionIndex,
-    name: regionIndex === 0 ? "众愿苗圃" : `${REGION_THEMES[regionIndex % REGION_THEMES.length]} ${regionIndex + 1}`,
-    description:
-      regionIndex === 0
-        ? "花园众人凝聚出小精灵的地方，也是防线尚未被击穿的最后一片苗圃。第一场保卫战从这里打起。"
-        : "被害虫星球的远征军侵蚀的花园区域，需要先击退被改写的镇守者才能恢复生机。",
-    row,
-    column,
-    reward,
-    bossId: boss.bossId,
-    bossTier: boss.bossTier,
-    specialMonsterId: specialMonster.id,
-    tutorialRegion: regionIndex === 0,
-    // The tutorial region keeps its short round (it runs a compressed 3-wave plan);
-    // every other region gets the full 20-minute, 8-wave campaign.
-    durationSeconds: regionIndex === 0 ? 180 : 20 * 60,
-    energyReward: regionIndex === 0 ? 24 : 40 + regionIndex * 3,
-  };
+function createBranchNodes(branchIndex, branchType, trunkIndex) {
+  const branchId = `branch-${branchIndex + 1}`;
+  const parentName = getTrunkName(trunkIndex);
+  return Array.from({ length: BRANCH_STEPS }, (_, stepIndex) => {
+    const step = stepIndex + 1;
+    const end = step === BRANCH_STEPS;
+    const bossEnd = end && branchType !== "boon";
+    const rewardKinds = branchType === "skill" ? ["blessing"] : end ? [branchType] : [];
+    return {
+      id: `${branchId}-${step}`,
+      kind: "branch",
+      branchType,
+      branchId,
+      step,
+      trunkIndex,
+      parentId: step === 1 ? `trunk-${trunkIndex}` : `${branchId}-${step - 1}`,
+      name: `${parentName}·${BRANCH_STEP_SUFFIX[branchType][stepIndex] || ""}`,
+      description: {
+        skill: end ? "守护者沉睡在分支深处，被改写的镇守者守着它。" : "沿着这条小径，能听见另一位守护者苏醒的动静。",
+        landscape: end ? "被侵蚀的景观就在前方，击退镇守者即可让它恢复。" : "通往一处被侵蚀景观的外环，越往里光环越浓。",
+        boon: end ? "规则被扭曲的试炼场，多重词条叠加，撑过去就能领悟新的增益。" : "试炼场的入口，害虫在这里集结。",
+      }[branchType],
+      finale: bossEnd ? "boss" : "leader",
+      challenge: end && branchType === "boon",
+      tutorialRegion: false,
+      final: false,
+      difficultyLevel: getTrunkDifficultyLevel(trunkIndex),
+      durationSeconds: NODE_DURATION_SECONDS.branch,
+      rewardKinds,
+      progressKey: trunkIndex + step * 0.3,
+    };
+  });
 }
 
-export const GARDEN_REGIONS = Array.from({ length: REGION_COLUMNS * REGION_ROWS }, (_, index) => createRegion(index));
+function buildCampaignNodes() {
+  const nodes = Array.from({ length: TRUNK_LENGTH }, (_, index) => createTrunkNode(index + 1));
+  const branchTypes = buildBranchTypeSequence(BRANCH_ATTACH_TRUNK_INDICES.length);
+  BRANCH_ATTACH_TRUNK_INDICES.forEach((trunkIndex, branchIndex) => {
+    nodes.push(...createBranchNodes(branchIndex, branchTypes[branchIndex], trunkIndex));
+  });
+
+  const byProgress = (left, right) => left.progressKey - right.progressKey || left.id.localeCompare(right.id);
+
+  // Boss：主干 Boss 关 + 技能 / 景观分支末端，按推进顺序取 REGION_BOSS_IDS。
+  nodes
+    .filter((node) => node.finale === "boss")
+    .sort(byProgress)
+    .forEach((node, index) => {
+      node.bossId = REGION_BOSS_IDS[index];
+      node.bossTier = index + 1;
+    });
+
+  // 奖励按推进顺序依次分配：赐福跳过主角，景观与增益按库中顺序。
+  const rewardQueues = {
+    blessing: CHARACTER_LIBRARY.slice(1).map((character) => character.id),
+    landscape: LANDSCAPE_LIBRARY.map((landscape) => landscape.id),
+    boon: [...BRANCH_BOON_IDS],
+  };
+  for (const node of [...nodes].sort(byProgress)) {
+    node.rewards = node.rewardKinds.map((type) => ({ type, targetId: rewardQueues[type].shift() }));
+    const landscapeReward = node.rewards.find((reward) => reward.type === "landscape");
+    if (landscapeReward) {
+      node.name = `${getTrunkName(node.trunkIndex)}·${LANDSCAPE_LIBRARY.find((landscape) => landscape.id === landscapeReward.targetId).name}`;
+    }
+  }
+
+  // 专属亲族怪与能量收益按推进位置取，越靠后越强。
+  nodes.forEach((node, index) => {
+    const tierIndex = Math.min(REGION_SPECIAL_MONSTER_COUNT - 1, Math.max(0, Math.round(node.progressKey) - 1));
+    node.index = index;
+    node.specialMonsterId = REGION_SPECIAL_MONSTERS[tierIndex].id;
+    node.energyReward = node.tutorialRegion ? 24 : 30 + node.trunkIndex * 3 + (node.finale === "boss" ? 20 : 0);
+    node.bossId = node.bossId || null;
+    node.bossTier = node.bossTier || 0;
+    delete node.rewardKinds;
+  });
+
+  return nodes;
+}
+
+export const GARDEN_REGIONS = buildCampaignNodes();
+const REGION_BY_ID = new Map(GARDEN_REGIONS.map((region) => [region.id, region]));
 
 /* ── 赐福系统（P1：初赐 + 技能槽；P2：深赐 + 共鸣）──
    见 docs/blessing-system.md。
@@ -806,9 +966,14 @@ const ESSENCE_BY_PROVIDER = {
   },
 };
 
-// 初赐的确定性来源：CHARACTER_LIBRARY[i] 由第 i+1 个区域首次解放授予。
-// 与既有 createRegionReward 的映射保持一致（region index i ↔ CHARACTER_LIBRARY[i]）。
-function createBlessing(character, index) {
+// 初赐的确定性来源：授予该赐福的地图节点（主干 Boss 关或技能分支）。主角没有来源节点。
+const BLESSING_SOURCE_NODE = new Map(
+  GARDEN_REGIONS.flatMap((node) =>
+    node.rewards.filter((reward) => reward.type === "blessing").map((reward) => [reward.targetId, node.id]),
+  ),
+);
+
+function createBlessing(character) {
   const innate = character.id === PROTAGONIST_BLESSING_ID;
   return {
     id: character.id,
@@ -823,7 +988,7 @@ function createBlessing(character, index) {
     innate,
     // 名下挂靠的额外技能（目前没有）。
     extraSkillIds: [],
-    sourceRegionId: `region-${index + 1}`,
+    sourceRegionId: BLESSING_SOURCE_NODE.get(character.id) || null,
     // 渠道 B：研究所兑换初赐的价格，沿用签名技能的 unlockCost。
     unlockCost: innate ? 0 : SKILL_LIBRARY.find((skill) => skill.id === character.skillId)?.unlockCost || 0,
     resonanceMax: getResonanceTiers(character.id).length,
@@ -972,44 +1137,66 @@ export function getLandscapeDefinition(landscapeId) {
 }
 
 export function getRegionDefinition(regionId) {
-  return GARDEN_REGIONS.find((region) => region.id === regionId) || null;
+  return REGION_BY_ID.get(regionId) || null;
 }
 
 export function getWarDifficulty(difficultyId) {
   return WAR_DIFFICULTIES.find((item) => item.id === difficultyId) || WAR_DIFFICULTIES[1];
 }
 
-export function getAdjacentRegionIds(regionId) {
+export function getChildRegionIds(regionId) {
+  return GARDEN_REGIONS.filter((region) => region.parentId === regionId).map((region) => region.id);
+}
+
+// 父节点解放后，子节点才能发起解放战。主干第 1 关没有父节点，恒可进入。
+export function isRegionReachable(regionId, liberatedRegionIds) {
   const region = getRegionDefinition(regionId);
   if (!region) {
-    return [];
+    return false;
   }
+  return !region.parentId || liberatedRegionIds.includes(region.parentId);
+}
 
-  const neighbors = [];
-  const offsets = [
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
-  ];
+export function getLandscapeHomeRegion(landscapeId) {
+  return GARDEN_REGIONS.find((region) => region.rewards.some((reward) => reward.type === "landscape" && reward.targetId === landscapeId)) || null;
+}
 
-  for (const [columnOffset, rowOffset] of offsets) {
-    const nextColumn = region.column + columnOffset;
-    const nextRow = region.row + rowOffset;
-    if (nextColumn < 0 || nextColumn >= REGION_COLUMNS || nextRow < 0 || nextRow >= REGION_ROWS) {
+/* 景观光环强度：景观节点 100%，同一分支的前一节 60%，分支挂载的主干关 30%，
+   其他节点 15%（解锁后随身携带的弱化版）。只计已解锁的景观。 */
+export const LANDSCAPE_AURA_STRENGTH = Object.freeze({ home: 1, branch: 0.6, trunk: 0.3, carried: 0.15 });
+
+export function getLandscapeAuras(regionId, unlockedLandscapeIds) {
+  const region = getRegionDefinition(regionId);
+  const auras = [];
+  for (const landscapeId of unlockedLandscapeIds || []) {
+    const home = getLandscapeHomeRegion(landscapeId);
+    if (!home) {
       continue;
     }
-    const nextIndex = nextRow * REGION_COLUMNS + nextColumn;
-    neighbors.push(GARDEN_REGIONS[nextIndex].id);
+    let strength = LANDSCAPE_AURA_STRENGTH.carried;
+    if (region?.id === home.id) {
+      strength = LANDSCAPE_AURA_STRENGTH.home;
+    } else if (region && region.branchId === home.branchId) {
+      strength = LANDSCAPE_AURA_STRENGTH.branch;
+    } else if (region && region.kind !== "branch" && region.trunkIndex === home.trunkIndex) {
+      strength = LANDSCAPE_AURA_STRENGTH.trunk;
+    }
+    auras.push({ landscapeId, strength });
   }
-
-  return neighbors;
+  return auras;
 }
 
-export function isRegionAdjacentToLiberated(regionId, liberatedRegionIds) {
-  const liberatedSet = new Set(liberatedRegionIds);
-  return getAdjacentRegionIds(regionId).some((adjacentId) => liberatedSet.has(adjacentId));
+/* 难度星：每个节点每档作战难度首次通关给 1 颗星，并一次性奖励植物能量。 */
+export function getStarEnergyReward(regionId, difficultyId) {
+  const region = getRegionDefinition(regionId);
+  const difficultyIndex = Math.max(0, WAR_DIFFICULTIES.findIndex((difficulty) => difficulty.id === difficultyId));
+  if (!region) {
+    return 0;
+  }
+  return Math.round((20 + region.trunkIndex * 2) * (1 + difficultyIndex * 0.5));
 }
+
+export const MAX_STARS_PER_REGION = WAR_DIFFICULTIES.length;
 
 export function createDefaultBlessingState() {
   return {
@@ -1033,6 +1220,9 @@ export function createDefaultWorldState() {
     tutorialCompleted: false,
     liberatedRegions: [GARDEN_REGIONS[0].id],
     unlockedLandscapes: [],
+    unlockedBoons: [],
+    // 难度星：{ [节点 id]: [已通关的作战难度 id] }
+    regionStars: {},
     blessings: createDefaultBlessingState(),
     loadout: createDefaultLoadout(),
     selectedRegionId: GARDEN_REGIONS[0].id,
